@@ -11,18 +11,23 @@ license = "MIT"
 
 [dependencies]
 # nushell dependencies
-nu-plugin = "0.116.1"
-nu-protocol = "0.116.1"
-nu-path = "0.116.1"
+nu-plugin = "0.117.0"
+nu-protocol = "0.117.0"
+nu-path = "0.117.0"
 
 # for local development, you can use a path dependency
 # nu-plugin = { version = "0.102.1", path = "../nushell/crates/nu-plugin" }
 # nu-protocol = { version = "0.102.1", path = "../nushell/crates/nu-protocol" }
 # nu-path = { version = "0.102.1", path = "../nushell/crates/nu-path" }
 
-jiff = { version = "0.2.37", features = ["logging", "serde"] }
+jiff = { version = "1.0.3", features = ["logging", "serde"] }
 # parse_datetime = "0.13.0"
 
+[lints.clippy]
+# `nu_protocol::ShellError` is large by design and is the error type nushell's plugin
+# APIs require; nushell allows this lint workspace-wide for the same reason.
+result_large_err = "allow"
+
 [dev-dependencies]
-nu-plugin-test-support = "0.116.1"
+nu-plugin-test-support = "0.117.0"
 # nu-plugin-test-support = { path = "../nushell/crates/nu-plugin-test-support", version = "0.105.1" }

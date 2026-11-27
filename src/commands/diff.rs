@@ -3,7 +3,7 @@ use super::utils::{
     get_unit_from_unit_string, parse_datetime_string_add_nanos_optionally,
 };
 use crate::DtPlugin;
-use jiff::{RoundMode, Unit, ZonedDifference, tz::TimeZone};
+use jiff::{RoundMode, Unit, ZonedDateTimeDifference, tz::TimeZone};
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{Category, Example, LabeledError, Signature, Span, SyntaxShape, Value};
 
@@ -55,18 +55,18 @@ impl SimplePluginCommand for DtDiff {
                 example: "'2019-05-10T09:59:12-07:00' | dt diff '2024-08-07T09:36:42.367322100-05:00'",
                 description: "Return the difference in the iso8601 duration format",
                 result: Some(Value::test_string(
-                    "P5y2m27dT21h37m30.3673221s\n5yrs 2mths 3wks 6days 21hrs 37mins 30secs 367ms 322µs 100ns",
+                    "P5Y2M27DT21H37M30.3673221S\n5yrs 2mths 3wks 6days 21hrs 37mins 30secs 367ms 322µs 100ns",
                 )),
             },
             Example {
                 example: "'2019-05-10T09:59:12-07:00' | dt diff '2024-08-07T09:36:42.367322100-05:00' --as hr",
                 description: "Return the difference as hours in the iso8601 duration format",
-                result: Some(Value::test_string("PT45982h\n45982hrs")),
+                result: Some(Value::test_string("PT45982H\n45982hrs")),
             },
             Example {
                 example: "'2019-05-10T09:59:12-07:00' | dt diff '2024-08-07T09:36:42.367322100-05:00' --smallest day --biggest year",
                 description: "Return the difference as years, months, and days in the iso8601 duration format",
-                result: Some(Value::test_string("P5y2m28d\n5yrs 2mths 4wks")),
+                result: Some(Value::test_string("P5Y2M28D\n5yrs 2mths 4wks")),
             },
             Example {
                 example: "'2019-05-10T09:59:12-07:00' | dt diff (dt now)",
@@ -93,7 +93,7 @@ impl SimplePluginCommand for DtDiff {
     // GOAL: Match https://www.timeanddate.com/date/timezoneduration.html?
     // https://www.timeanddate.com/date/timezoneduration.html?d1=10&m1=05&y1=2019&d2=20&m2=08&y2=2024&h1=09&i1=59&s1=12&h2=10&i2=24&s2=11&
     // '2019-05-10T09:59:12-07:00' | dt diff '2024-08-20T10:24:11.693666300-05:00'
-    // P5y3m9dT22h24m59.6936663s
+    // P5Y3M9DT22H24M59.6936663S
     // 5yrs 3mths 1wks 2days 22hrs 24mins 59secs 693ms 666µs 300ns
 
     // From: Friday, May 10, 2019 at 9:59:12 am Los Angeles time
@@ -177,7 +177,7 @@ fn calculate_date_diff(
         }
     };
 
-    // convert piped_in_input into a jiff::Zoned
+    // convert piped_in_input into a jiff::ZonedDateTime
     let mut zoned_input_datetime = match piped_in_input {
         Value::Date { val, .. } => {
             // eprintln!("Date rfc3339: {:?}", &val.to_rfc3339());
@@ -189,7 +189,7 @@ fn calculate_date_diff(
         _ => return Err(LabeledError::new("Expected a date or datetime".to_string())),
     };
 
-    // convert parameter_datetime into a jiff::Zoned
+    // convert parameter_datetime into a jiff::ZonedDateTime
     let mut zoned_parameter_datetime =
         parse_datetime_string_add_nanos_optionally(&parameter_datetime, None, param_span, None)?;
 
@@ -228,10 +228,10 @@ fn calculate_date_diff(
     // if there is an as_unit, use that unit as the smallest and biggest unit
     if let Some(as_unit_string) = as_unit_opt {
         let as_unit = get_unit_from_unit_string(as_unit_string.clone())?;
-        // Since we have jiff::Zoned datetime types, use ZonedDifference to calculate the difference
+        // Both values are jiff::ZonedDateTime, so use ZonedDateTimeDifference for the difference
         let span = zoned_input_datetime
             .until(
-                ZonedDifference::new(&zoned_parameter_datetime)
+                ZonedDateTimeDifference::new(&zoned_parameter_datetime)
                     .smallest(as_unit)
                     .largest(as_unit)
                     .mode(RoundMode::HalfExpand),
@@ -255,10 +255,10 @@ fn calculate_date_diff(
             Unit::Year
         };
 
-        // Since we have jiff::Zoned datetime types, use ZonedDifference to calculate the difference
+        // Both values are jiff::ZonedDateTime, so use ZonedDateTimeDifference for the difference
         let span = zoned_input_datetime
             .until(
-                ZonedDifference::new(&zoned_parameter_datetime)
+                ZonedDateTimeDifference::new(&zoned_parameter_datetime)
                     .smallest(smallest_unit)
                     .largest(biggest_unit)
                     .mode(RoundMode::HalfExpand),
@@ -298,7 +298,7 @@ mod tests {
 
         assert_eq!(
             result.into_string()?,
-            "P5y3m9dT22h24m59.6936663s\n5yrs 3mths 1wks 2days 22hrs 24mins 59secs 693ms 666µs 300ns"
+            "P5Y3M9DT22H24M59.6936663S\n5yrs 3mths 1wks 2days 22hrs 24mins 59secs 693ms 666µs 300ns"
         );
 
         Ok(())
@@ -318,7 +318,7 @@ mod tests {
             Span::unknown(),
         )?;
 
-        assert_eq!(result.into_string()?, "PT46294h\n46294hrs");
+        assert_eq!(result.into_string()?, "PT46294H\n46294hrs");
 
         Ok(())
     }
@@ -337,7 +337,7 @@ mod tests {
             Span::unknown(),
         )?;
 
-        assert_eq!(result.into_string()?, "P5y3m10d\n5yrs 3mths 1wks 3days");
+        assert_eq!(result.into_string()?, "P5Y3M10D\n5yrs 3mths 1wks 3days");
 
         Ok(())
     }

@@ -97,7 +97,7 @@ impl SimplePluginCommand for DtPart {
                         // // get the chrono timezone
                         // let tz_fixed = val.timezone();
                         // // set the jiff zoned timezone
-                        // jd.to_zoned(TimeZone::fixed(tz::offset(
+                        // jd.to_zoned_datetime(TimeZone::fixed(tz::offset(
                         //     (tz_fixed.local_minus_utc() / 3600) as i8,
                         // )))
 

@@ -152,10 +152,8 @@ s = seconds
 
                 // Check for just a date like 2017-08-25 being passed in. If it is, then the time will be 00:00:00+00:00
                 let mut rfc3399 = val.to_rfc3339();
-                if rfc3399.ends_with("T00:00:00+00:00") {
-                    if let Some(empty_time) = rfc3399.rfind("T00:00:00+00:00") {
-                        rfc3399 = rfc3399[0..empty_time].to_string();
-                    }
+                if let Some(date_only) = rfc3399.strip_suffix("T00:00:00+00:00") {
+                    rfc3399 = date_only.to_string();
                 }
                 parse_datetime_string_add_nanos_optionally(&rfc3399, None, span, Some(jiff_span))?
             }

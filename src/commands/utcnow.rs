@@ -1,6 +1,6 @@
 use super::utils::convert_nanos_to_nushell_datetime_value;
 use crate::DtPlugin;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{Category, Example, LabeledError, Signature, Value};
 
@@ -40,7 +40,7 @@ impl SimplePluginCommand for DtUtcNow {
         call: &EvaluatedCall,
         _input: &Value,
     ) -> Result<Value, LabeledError> {
-        let nowutc = Zoned::now()
+        let nowutc = ZonedDateTime::now()
             .in_tz("UTC")
             .map_err(|err| LabeledError::new(err.to_string()))?;
         let nanos = nowutc.timestamp().as_nanosecond();

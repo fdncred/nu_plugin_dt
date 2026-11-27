@@ -2,7 +2,7 @@ use super::utils::{
     parse_datetime_string_add_nanos_optionally, unix_timestamp_in_seconds_to_local_zoned,
 };
 use crate::DtPlugin;
-use jiff::{Zoned, fmt::rfc2822};
+use jiff::{ZonedDateTime, fmt::rfc2822};
 use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
 use nu_protocol::{
     Category, Example, LabeledError, Signature, Span as NuSpan, SyntaxShape, Value, record,
@@ -144,7 +144,7 @@ impl SimplePluginCommand for DtFormat {
 /// * `show_parse_only_formats` - whether parse-only format specifiers (that can't be outputted) should be shown. Should only be used for `into datetime`, not `format date`
 pub fn generate_strftime_list(head: NuSpan, show_parse_only_formats: bool) -> Value {
     // let now = Local::now();
-    let now = Zoned::now();
+    let now = ZonedDateTime::now();
 
     struct FormatSpecification<'a> {
         spec: &'a str,

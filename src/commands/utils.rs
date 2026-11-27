@@ -3,10 +3,13 @@ use jiff::{
     Timestamp,
     ToSpan,
     Unit,
-    Zoned,
+    ZonedDateTime,
     civil,
     //fmt::friendly::{Designator, Spacing, SpanPrinter},
-    fmt::temporal::{DateTimeParser, Pieces},
+    fmt::{
+        rfc2822,
+        temporal::{DateTimeParser, Pieces},
+    },
     tz,
     tz::{OffsetConflict, TimeZone},
 };
@@ -74,86 +77,66 @@ pub fn parse_datetime_string_into_pieces(
     duration_nanos: Option<i64>,
     span: NuSpan,
     jiff_span: Option<JiffSpan>,
-) -> Result<Zoned, LabeledError> {
-    let system_tz = TimeZone::system();
-    // let timestamp = "2024-06-14T17:30-05[America/New_York]";
-    let timestamp = s;
-    // The default for conflict resolution when parsing into a `Zoned` is
+) -> Result<ZonedDateTime, LabeledError> {
+    // The default for conflict resolution when parsing into a `ZonedDateTime` is
     // actually `Reject`, but we use `AlwaysOffset` here to show a different
     // strategy. You'll want to pick the conflict resolution that suits your
     // needs. The `Reject` strategy is what you should pick if you aren't
     // sure.
     let conflict_resolution = OffsetConflict::AlwaysOffset;
 
-    let pieces = Pieces::parse(timestamp).map_err(|err| {
-        LabeledError::new(err.to_string()).with_label(
-            format!("Could not parse pieces datetime string: {:?}", s),
-            span,
-        )
-    })?;
-    eprintln!("pieces: {:#?}", pieces);
-    let time = pieces.time().unwrap_or_else(jiff::civil::Time::midnight);
-    eprintln!("time: {:#?}", time);
-    let dt = pieces.date().to_datetime(time);
-    eprintln!("dt: {:#?}", dt);
-    // let dt_wz = pieces.to_time_zone().unwrap_or_else(|_| Some(system_tz));
-    let binding = system_tz.clone();
-    let tz_name = binding.iana_name().unwrap_or("UTC");
-    let pieces = pieces.with_time_zone_name(tz_name);
-    let ambiguous_zdt = match pieces.to_time_zone().unwrap_or_else(|_| Some(system_tz)) {
-        Some(tz) => match pieces.to_numeric_offset() {
-            None => tz.into_ambiguous_zoned(dt),
-            Some(offset) => conflict_resolution.resolve(dt, offset, tz).map_err(|err| {
+    let date_time = match Pieces::parse(s) {
+        Ok(pieces) => {
+            let time = pieces.time().unwrap_or_else(civil::Time::midnight);
+            let dt = pieces.date().to_datetime(time);
+            let tz = pieces.to_time_zone().map_err(|err| {
                 LabeledError::new(err.to_string()).with_label(
-                    format!(
-                        "Could not parse conflict resolution for datetime string: {:?}",
-                        s
-                    ),
+                    format!("Could not resolve time zone of datetime string: {:?}", s),
                     span,
                 )
-            })?,
-        },
-        None => {
-            eprintln!("None: No time zone or offset found");
-            let Some(offset) = pieces.to_numeric_offset() else {
-                let msg = format!(
-                    "timestamp `{timestamp}` has no time zone \
-                 or offset, and thus cannot be parsed into \
-                 an instant",
-                );
-                return Err(LabeledError::new(msg).with_label(
-                    format!("Could not parse numeric offset of datetime string: {:?}", s),
-                    span,
-                ));
+            })?;
+            // Honor whatever zone information the string carries. Only a string with
+            // neither a `[zone]` annotation nor an offset is interpreted in local time.
+            let ambiguous_zdt = match (tz, pieces.to_numeric_offset()) {
+                (Some(tz), Some(offset)) => {
+                    conflict_resolution.resolve(dt, offset, tz).map_err(|err| {
+                        LabeledError::new(err.to_string()).with_label(
+                            format!(
+                                "Could not parse conflict resolution for datetime string: {:?}",
+                                s
+                            ),
+                            span,
+                        )
+                    })?
+                }
+                (Some(tz), None) => tz.into_ambiguous_zoned_datetime(dt),
+                (None, Some(offset)) => TimeZone::fixed(offset).into_ambiguous_zoned_datetime(dt),
+                (None, None) => TimeZone::system().into_ambiguous_zoned_datetime(dt),
             };
-            // Won't even be ambiguous, but gets us the same
-            // type as the branch above.
-            TimeZone::fixed(offset).into_ambiguous_zoned(dt)
+            // We do compatible disambiguation here, but you could choose any strategy.
+            // As with offset conflict resolution, if you aren't sure what to pick, a
+            // safe choice here would be `ambiguous_zdt.unambiguous()`, which will return
+            // an error if the datetime is ambiguous in any way. Then, if you ever hit an
+            // error, you can examine the case to see if it should be handled in a
+            // different way.
+            ambiguous_zdt
+                .compatible()
+                .map_err(|err| LabeledError::new(err.to_string()))?
         }
+        // `Pieces` only understands ISO 8601 / RFC 9557, so try RFC 2822 before giving up.
+        Err(pieces_err) => rfc2822::parse(s).map_err(|_| {
+            LabeledError::new(pieces_err.to_string()).with_label(
+                format!("Could not parse pieces datetime string: {:?}", s),
+                span,
+            )
+        })?,
     };
-    // We do compatible disambiguation here like we do in the previous
-    // examples, but you could choose any strategy. As with offset conflict
-    // resolution, if you aren't sure what to pick, a safe choice here would
-    // be `ambiguous_zdt.unambiguous()`, which will return an error if the
-    // datetime is ambiguous in any way. Then, if you ever hit an error, you
-    // can examine the case to see if it should be handled in a different way.
-    let zdt = ambiguous_zdt
-        .compatible()
-        .map_err(|err| LabeledError::new(err.to_string()))?;
-    // Notice that we now have a different civil time and offset, but the
-    // instant it corresponds to is the same as the one we started with.
-    // assert_eq!(
-    //     zdt.to_string(),
-    //     "2024-06-14T18:30:00-04:00[America/New_York]"
-    // );
-    let date_time = zdt;
-    eprintln!("date_time: {}", date_time);
     if let Some(nanos) = duration_nanos {
         let date_plus_duration = date_time
             .checked_add(nanos.nanoseconds())
             .map_err(|err| LabeledError::new(err.to_string()))?;
         Ok(date_plus_duration)
-        // Ok(date_plus_duration.to_zoned(tz))
+        // Ok(date_plus_duration.to_zoned_datetime(tz))
     } else if let Some(jiff_span) = jiff_span {
         let zdt2 = date_time
             .checked_add(jiff_span)
@@ -162,13 +145,13 @@ pub fn parse_datetime_string_into_pieces(
     } else {
         // This is converting all dates to the current timezone, which is wrong
         // let zdt = date_time
-        //     .to_zoned(local_tz)
+        //     .to_zoned_datetime(local_tz)
         //     .map_err(|err| LabeledError::new(err.to_string()))?;
 
-        // let zdt = date_time.to_zoned(local_tz);
+        // let zdt = date_time.to_zoned_datetime(local_tz);
         // Ok(zdt)
         Ok(date_time)
-        // Ok(date_time.to_zoned(tz))
+        // Ok(date_time.to_zoned_datetime(tz))
     }
 
     // Ok(zdt)
@@ -180,7 +163,7 @@ pub fn parse_datetime_string_add_nanos_optionally(
     duration_nanos: Option<i64>,
     span: NuSpan,
     jiff_span: Option<JiffSpan>,
-) -> Result<Zoned, LabeledError> {
+) -> Result<ZonedDateTime, LabeledError> {
     /*let date_time = parse_datetime(s).map_err(|err| {
         LabeledError::new(err.to_string()).with_label(
             format!(
@@ -198,14 +181,14 @@ pub fn parse_datetime_string_add_nanos_optionally(
         // eprintln!("Date + Duration: {:?}", date_plus_duration);
 
         // let zdt = date_plus_duration
-        //     .to_zoned(local_tz)
+        //     .to_zoned_datetime(local_tz)
         //     .map_err(|err| LabeledError::new(err.to_string()))?;
         // eprintln!("Zoned: {:?}", zdt);
 
-        // let zdt = date_plus_duration.to_zoned(local_tz);
+        // let zdt = date_plus_duration.to_zoned_datetime(local_tz);
         // Ok(zdt)
         return Ok(date_plus_duration);
-        // Ok(date_plus_duration.to_zoned(tz))
+        // Ok(date_plus_duration.to_zoned_datetime(tz))
     } else if let Some(jiff_span) = jiff_span {
         let zdt = date_time
             .checked_add(jiff_span)
@@ -214,23 +197,23 @@ pub fn parse_datetime_string_add_nanos_optionally(
     } else {
         // This is converting all dates to the current timezone, which is wrong
         // let zdt = date_time
-        //     .to_zoned(local_tz)
+        //     .to_zoned_datetime(local_tz)
         //     .map_err(|err| LabeledError::new(err.to_string()))?;
 
-        // let zdt = date_time.to_zoned(local_tz);
+        // let zdt = date_time.to_zoned_datetime(local_tz);
         // Ok(zdt)
         return Ok(date_time);
-        // Ok(date_time.to_zoned(tz))
+        // Ok(date_time.to_zoned_datetime(tz))
     }*/
 
     // dbg!(s);
-    // let local_now = Zoned::now();
+    // let local_now = ZonedDateTime::now();
     // let local_tz = local_now.time_zone().clone();
 
     // From https://github.com/BurntSushi/jiff/discussions/112#discussioncomment-10421693
     // Or alternatively, just try parsing in order of least flexible to most flexible:
 
-    // Zoned - parse_zoned
+    // ZonedDateTime - parse_zoned_datetime
     // Timestamp - parse_timestamp
     // DateTime - parse_datetime
     // Date - parse_date
@@ -256,21 +239,21 @@ pub fn parse_datetime_string_add_nanos_optionally(
         if see_debug_values {
             eprintln!("civil Date (SHORT_DATE): {:?}", date);
         }
-        date.to_zoned(TimeZone::system())
+        date.to_zoned_datetime(TimeZone::system())
             .map_err(|err| LabeledError::new(err.to_string()))?
     } else if let Ok(date) = civil::Date::strptime(SHORT_DATE_USA_2YEAR, s) {
         if see_debug_values {
             eprintln!("civil Date USA 2yr (SHORT_DATE_USA_2YEAR): {:?}", date);
         }
-        date.to_zoned(TimeZone::system())
+        date.to_zoned_datetime(TimeZone::system())
             .map_err(|err| LabeledError::new(err.to_string()))?
     } else if let Ok(date) = civil::Date::strptime(SHORT_DATE_USA_4YEAR, s) {
         if see_debug_values {
             eprintln!("civil Date USA 4yr (SHORT_DATE_USA_4YEAR): {:?}", date);
         }
-        date.to_zoned(TimeZone::system())
+        date.to_zoned_datetime(TimeZone::system())
             .map_err(|err| LabeledError::new(err.to_string()))?
-    } else if let Ok(zdt) = PARSER.parse_zoned(s) {
+    } else if let Ok(zdt) = PARSER.parse_zoned_datetime(s) {
         if see_debug_values {
             eprintln!("Zoned: {:?}", zdt);
         }
@@ -309,30 +292,30 @@ pub fn parse_datetime_string_add_nanos_optionally(
         if see_debug_values {
             eprintln!("Timestamp: {:?}", ts);
         }
-        ts.to_zoned(TimeZone::system())
+        ts.to_zoned_datetime(TimeZone::system())
     } else if let Ok(dt) = PARSER.parse_datetime(s) {
         if see_debug_values {
             eprintln!("Datetime: {:?}", dt);
         }
-        dt.to_zoned(TimeZone::system())
+        dt.to_zoned_datetime(TimeZone::system())
             .map_err(|err| LabeledError::new(err.to_string()))?
     } else if let Ok(date) = PARSER.parse_date(s) {
         if see_debug_values {
             eprintln!("Date: {:?}", date);
         }
-        date.to_zoned(TimeZone::system())
+        date.to_zoned_datetime(TimeZone::system())
             .map_err(|err| LabeledError::new(err.to_string()))?
     } else if let Ok(time) = PARSER.parse_time(s) {
         if see_debug_values {
             eprintln!("Time: {:?}", time);
         }
-        time.to_datetime(Zoned::now().datetime().date())
-            .to_zoned(TimeZone::system())
+        time.to_datetime(ZonedDateTime::now().datetime().date())
+            .to_zoned_datetime(TimeZone::system())
             .map_err(|err| LabeledError::new(err.to_string()))?
         // } else if let Ok(span) = Span::parse(s) {
-        //     return span.to_zoned(local_tz);
+        //     return span.to_zoned_datetime(local_tz);
         // } else if let Ok(tz) = TimeZone::parse(s) {
-        //     return Ok(Zoned::now().to_zoned(tz));
+        //     return Ok(ZonedDateTime::now().to_zoned_datetime(tz));
     } else {
         return Err(
             LabeledError::new("Expected a date or datetime string in utils".to_string())
@@ -346,7 +329,7 @@ pub fn parse_datetime_string_add_nanos_optionally(
 
     // let zdt = strtime::parse("%a, %d %b %Y %T %z", "Mon, 15 Jul 2024 16:24:59 -0400")
     //     .map_err(|err| LabeledError::new(format!("Error parsing datetime string: {err}")))?
-    //     .to_zoned()
+    //     .to_zoned_datetime()
     //     .map_err(|err2| LabeledError::new(format!("Error converting to zoned: {err2}")))?;
     // dbg!(zdt);
 
@@ -402,7 +385,7 @@ pub fn parse_datetime_string_add_nanos_optionally(
     // let date_time = PARSER
     //     // .parse_timestamp(s)
     //     // .parse_datetime(s)
-    //     .parse_zoned(s)
+    //     .parse_zoned_datetime(s)
     //     .map_err(|err| LabeledError::new(err.to_string()))?;
     // // eprintln!("Date: {:?}", date);
 
@@ -424,14 +407,14 @@ pub fn parse_datetime_string_add_nanos_optionally(
         // eprintln!("Date + Duration: {:?}", date_plus_duration);
 
         // let zdt = date_plus_duration
-        //     .to_zoned(local_tz)
+        //     .to_zoned_datetime(local_tz)
         //     .map_err(|err| LabeledError::new(err.to_string()))?;
         // eprintln!("Zoned: {:?}", zdt);
 
-        // let zdt = date_plus_duration.to_zoned(local_tz);
+        // let zdt = date_plus_duration.to_zoned_datetime(local_tz);
         // Ok(zdt)
         Ok(date_plus_duration)
-        // Ok(date_plus_duration.to_zoned(tz))
+        // Ok(date_plus_duration.to_zoned_datetime(tz))
     } else if let Some(jiff_span) = jiff_span {
         let zdt = date_time
             .checked_add(jiff_span)
@@ -440,19 +423,19 @@ pub fn parse_datetime_string_add_nanos_optionally(
     } else {
         // This is converting all dates to the current timezone, which is wrong
         // let zdt = date_time
-        //     .to_zoned(local_tz)
+        //     .to_zoned_datetime(local_tz)
         //     .map_err(|err| LabeledError::new(err.to_string()))?;
 
-        // let zdt = date_time.to_zoned(local_tz);
+        // let zdt = date_time.to_zoned_datetime(local_tz);
         // Ok(zdt)
         Ok(date_time)
-        // Ok(date_time.to_zoned(tz))
+        // Ok(date_time.to_zoned_datetime(tz))
     }
 }
 
 pub fn get_part_from_zoned_as_i16(
     part_string: String,
-    datetime: Zoned,
+    datetime: ZonedDateTime,
 ) -> Result<i16, LabeledError> {
     let date = match part_string.as_ref() {
         "year" | "years" | "yyyy" | "yy" | "yr" | "yrs" => datetime.year(),
@@ -492,7 +475,7 @@ pub fn get_part_from_zoned_as_i16(
 }
 
 pub fn get_unit_from_unit_string(unit_name: String) -> Result<Unit, LabeledError> {
-    let unit = match unit_name.as_ref() {
+    match unit_name.as_ref() {
         "year" | "years" | "yyyy" | "yy" | "yr" | "yrs" => Ok(Unit::Year),
         "month" | "months" | "mth" | "mths" | "mm" | "m" | "mon" => Ok(Unit::Month),
         "day" | "days" | "dd" | "d" => Ok(Unit::Day),
@@ -503,14 +486,10 @@ pub fn get_unit_from_unit_string(unit_name: String) -> Result<Unit, LabeledError
         "millisecond" | "ms" | "millis" => Ok(Unit::Millisecond),
         "microsecond" | "mcs" | "us" | "micros" => Ok(Unit::Microsecond),
         "nanosecond" | "ns" | "nano" | "nanos" => Ok(Unit::Nanosecond),
-        _ => {
-            return Err(LabeledError::new(
-                "please supply a valid unit name to extract from a date/datetime. see dt part --list for list of abbreviations.",
-            ));
-        }
-    };
-
-    unit
+        _ => Err(LabeledError::new(
+            "please supply a valid unit name to extract from a date/datetime. see dt part --list for list of abbreviations.",
+        )),
+    }
 }
 
 #[allow(dead_code)]
@@ -722,10 +701,10 @@ pub fn get_single_duration_unit_from_span(as_unit: Unit, span: jiff::Span) -> St
     }
 }
 
-fn strptime_relaxed(fmt: &str, input: &str) -> Result<Zoned, jiff::Error> {
+fn strptime_relaxed(fmt: &str, input: &str) -> Result<ZonedDateTime, jiff::Error> {
     let mut tm = jiff::fmt::strtime::parse(fmt, input)?;
     tm.set_weekday(None);
-    tm.to_zoned()
+    tm.to_zoned_datetime()
 }
 
 pub fn unix_timestamp_in_seconds_to_local_zoned(
@@ -748,13 +727,13 @@ mod tests {
 
     #[test]
     fn test_get_part_from_zoned_as_i16() {
-        let datetime = Zoned::now();
+        let datetime = ZonedDateTime::now();
         let part_string = "year".to_string();
 
         let result = get_part_from_zoned_as_i16(part_string, datetime.clone());
         assert!(result.is_ok());
         let year = result.unwrap();
-        assert_eq!(year, datetime.year() as i16);
+        assert_eq!(year, datetime.year());
     }
 
     #[test]
@@ -1098,5 +1077,23 @@ mod tests {
         assert!(result.is_ok());
         let datetime = result.unwrap();
         assert_eq!(datetime.second(), 7);
+    }
+
+    #[test]
+    fn test_parse_datetime_string_into_pieces_keeps_zone_annotation() {
+        let s = "2024-06-14T17:30:00[America/New_York]";
+
+        let result = parse_datetime_string_into_pieces(s, None, NuSpan::unknown(), None);
+
+        let datetime = result.expect("annotated datetime should parse");
+        assert_eq!(datetime.hour(), 17);
+        assert_eq!(datetime.time_zone().iana_name(), Some("America/New_York"));
+    }
+
+    #[test]
+    fn test_parse_datetime_string_into_pieces_rejects_garbage() {
+        let result = parse_datetime_string_into_pieces("not a date", None, NuSpan::unknown(), None);
+
+        assert!(result.is_err());
     }
 }
