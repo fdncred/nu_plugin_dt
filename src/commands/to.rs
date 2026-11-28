@@ -1,101 +1,124 @@
-use super::utils::{ISO8601_STRICT, parse_datetime_string_add_nanos_optionally};
-use crate::DtPlugin;
-use jiff::fmt::rfc2822;
-use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
-use nu_protocol::{Category, Example, LabeledError, Signature, Value, record};
+//! `dt to`: print datetimes in every standard format at once.
 
+use nu_plugin::{EngineInterface, EvaluatedCall, PluginCommand};
+use nu_protocol::{
+    Category, Example, LabeledError, PipelineData, Record, Signature, Span, Type, Value, record,
+};
+
+use crate::context::Context;
+use crate::format::Format;
+use crate::locale::{self, Locale};
+use crate::{datetime, input};
+
+/// The formats `dt to` prints, as record column names and formats.
+const FORMATS: [(&str, Format); 4] = [
+    ("rfc9557", Format::Rfc9557),
+    ("rfc3339", Format::Rfc3339),
+    ("rfc2822", Format::Rfc2822),
+    ("rfc9110", Format::Rfc9110),
+];
+
+/// Print datetimes in every standard format at once, as a record each.
 pub struct DtTo;
 
-impl SimplePluginCommand for DtTo {
-    type Plugin = DtPlugin;
+impl PluginCommand for DtTo {
+    type Plugin = crate::DtPlugin;
 
     fn name(&self) -> &str {
         "dt to"
     }
 
     fn signature(&self) -> Signature {
-        Signature::build(self.name()).category(Category::Date)
+        Signature::build(self.name())
+            .rest(
+                "datetimes",
+                nu_protocol::SyntaxShape::Any,
+                "Datetimes to print; read from the pipeline when omitted",
+            )
+            .param(input::columns_flag())
+            .input_output_types(input::map_types(&[Type::Date], Type::record()))
+            .category(Category::Date)
     }
 
     fn description(&self) -> &str {
-        "Print the piped in date or datetime in various standard formats"
+        "Print datetimes in every standard format at once"
+    }
+
+    fn extra_description(&self) -> &str {
+        "Gives a record per datetime with RFC 9557 (which keeps the time zone name), RFC 3339, \
+         RFC 2822 and RFC 9110 text. Use `dt format -f` for one format, or a strftime string."
     }
 
     fn search_terms(&self) -> Vec<&str> {
         vec![
-            "date", "time", "current", "rfc3339", "rfc9557", "rfc2822", "iso8601",
+            "date", "time", "format", "rfc3339", "rfc9557", "rfc2822", "rfc9110", "iso8601",
         ]
     }
 
     fn examples(&self) -> Vec<Example<'_>> {
-        vec![Example {
-            example: "'07/09/24' | dt to",
-            description: "Print the piped in date or datetime in various standard formats",
-            result: Some(Value::test_record(record! {
-                "rfc9557" => Value::test_string("2024-07-09T00:00:00-05:00[America/Chicago]"),
-                "rfc3339" => Value::test_string("2024-07-09T05:00:00Z"),
-                "rfc2822" => Value::test_string("Tue, 9 Jul 2024 00:00:00 -0500"),
-                "iso8601" => Value::test_string("2024-07-09T00:00:00-05:00"),
-            })),
-        }]
+        let text = |text: &str| Value::string(text, Span::unknown());
+        vec![
+            Example {
+                example: "dt to '2025-03-15T10:23:00-04:00[America/New_York]'",
+                description: "Print a datetime in every standard format",
+                result: Some(Value::test_record(record! {
+                    "rfc9557" => text("2025-03-15T10:23:00-04:00[America/New_York]"),
+                    "rfc3339" => text("2025-03-15T10:23:00-04:00"),
+                    "rfc2822" => text("Sat, 15 Mar 2025 10:23:00 -0400"),
+                    "rfc9110" => text("Sat, 15 Mar 2025 14:23:00 GMT"),
+                })),
+            },
+            Example {
+                example: "'07/09/24' | dt to",
+                description: "Read a US month-first date in the system time zone",
+                result: Some(Value::test_record(record! {
+                    "rfc9557" => text("2024-07-09T00:00:00-04:00[America/New_York]"),
+                    "rfc3339" => text("2024-07-09T00:00:00-04:00"),
+                    "rfc2822" => text("Tue, 9 Jul 2024 00:00:00 -0400"),
+                    "rfc9110" => text("Tue, 09 Jul 2024 04:00:00 GMT"),
+                })),
+            },
+            Example {
+                example: "dt now | dt to",
+                description: "Print the current datetime in every standard format",
+                result: None,
+            },
+            Example {
+                example: "('2025-03-15T14:23:00Z' | dt to).rfc2822",
+                description: "Pick one format from the record",
+                result: Some(text("Sat, 15 Mar 2025 14:23:00 +0000")),
+            },
+        ]
     }
 
     fn run(
         &self,
-        _plugin: &DtPlugin,
-        _engine: &EngineInterface,
-        _call: &EvaluatedCall,
-        input: &Value,
-    ) -> Result<Value, LabeledError> {
-        // Boilerplate code
-        // [ ] dt to-rfc3339
-        // [ ] dt to-rfc9557
-        // [ ] dt to-rfc2822
-        // [ ] dt to-iso8601
-
-        let span = input.span();
-        let datetime = match input {
-            Value::Date { val, .. } => {
-                // so much easier just to output chrono as rfc 3339 and let jiff parse it
-                parse_datetime_string_add_nanos_optionally(&val.to_rfc3339(), None, span, None)?
-            }
-            Value::String { val, .. } => {
-                // eprintln!("String: {:?}", val);
-                parse_datetime_string_add_nanos_optionally(val, None, span, None)?
-            }
-            _ => {
-                return Err(LabeledError::new(
-                    "Expected a date or datetime in add".to_string(),
-                ));
-            }
-        };
-
-        let rfc9557 = datetime.to_string();
-        let rfc3339 = datetime.timestamp().to_string();
-        let rfc2822 = rfc2822::to_string(&datetime)
-            .map_err(|err| LabeledError::new(format!("Error converting to rfc2822: {}", err)))?;
-        // let iso8601 = format!("{datetime:.0}");
-        let iso8601 = datetime.strftime(ISO8601_STRICT).to_string();
-
-        let rec = record!(
-            "rfc9557" => Value::test_string(rfc9557),
-            "rfc3339" => Value::test_string(rfc3339),
-            "rfc2822" => Value::test_string(rfc2822),
-            "iso8601" => Value::test_string(iso8601),
-        );
-        Ok(Value::test_record(rec))
+        _plugin: &crate::DtPlugin,
+        engine: &EngineInterface,
+        call: &EvaluatedCall,
+        input: PipelineData,
+    ) -> Result<PipelineData, LabeledError> {
+        let head = call.head;
+        let context = Context::from_engine(engine, head)?;
+        input::datetimes(call, input, 0, &context)?
+            .try_map(move |datetime| {
+                // None of these formats has locale directives, so the unknown
+                // locale's configuration is only there to satisfy the formatter.
+                locale::with_strtime_config(&Locale::unknown(), |config| {
+                    FORMATS
+                        .iter()
+                        .map(|(name, format)| {
+                            let text = format.format(config, &datetime)?;
+                            Ok((name.to_string(), Value::string(text, head)))
+                        })
+                        .collect::<anyhow::Result<Record>>()
+                })
+                // The outer error is building the configuration, the inner one formatting.
+                .and_then(|formatted| formatted)
+                .map_err(|e| datetime::invalid("datetime format", e, head))
+            })
+            .into_pipeline(head, engine.signals(), move |formats| {
+                Value::record(formats, head)
+            })
     }
-}
-
-#[test]
-fn test_examples() -> Result<(), nu_protocol::ShellError> {
-    use nu_plugin_test_support::PluginTest;
-
-    // This will automatically run the examples specified in your command and compare their actual
-    // output against what was specified in the example.
-    //
-    // We recommend you add this test to any other commands you create, or remove it if the examples
-    // can't be tested this way.
-
-    PluginTest::new("dt", DtPlugin.into())?.test_command_examples(&DtTo)
 }

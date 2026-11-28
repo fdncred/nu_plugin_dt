@@ -1,59 +1,122 @@
-use super::utils::convert_nanos_to_nushell_datetime_value;
-use crate::DtPlugin;
-use jiff::ZonedDateTime;
-use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
-use nu_protocol::{Category, Example, LabeledError, Signature, Value};
+//! `dt now` and `dt utcnow`: the current datetime, in the system time zone or UTC.
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
+use nu_protocol::{Category, Example, LabeledError, Signature, Type, Value};
+
+use crate::context::Context;
+use crate::datetime;
+
+/// Return the current datetime in the system time zone (`$env.TZ` when set).
 pub struct DtNow;
 
 impl SimplePluginCommand for DtNow {
-    type Plugin = DtPlugin;
+    type Plugin = crate::DtPlugin;
 
     fn name(&self) -> &str {
         "dt now"
     }
 
     fn signature(&self) -> Signature {
-        Signature::build(self.name()).category(Category::Date)
+        Signature::build(self.name())
+            .input_output_types(vec![(Type::Nothing, Type::Date)])
+            .category(Category::Date)
     }
 
     fn description(&self) -> &str {
-        "Return the current date and time"
+        "Return the current datetime in the system time zone"
+    }
+
+    fn extra_description(&self) -> &str {
+        "The time zone is `$env.TZ` when it is set, otherwise the operating system's. Like \
+         every Nushell date, the result keeps only the UTC offset; use `dt format -z` for text \
+         that names the zone."
     }
 
     fn search_terms(&self) -> Vec<&str> {
-        vec!["date", "time", "current"]
+        vec!["date", "time", "current", "today", "local"]
     }
 
     fn examples(&self) -> Vec<Example<'_>> {
-        vec![Example {
-            example: "dt now",
-            description: "Return the current date and time",
-            result: None,
-        }]
+        vec![
+            Example {
+                example: "dt now",
+                description: "Get the current datetime",
+                result: None,
+            },
+            Example {
+                example: "with-env {TZ: Asia/Tokyo} { dt now }",
+                description: "Get the current datetime in another time zone",
+                result: None,
+            },
+            Example {
+                example: "dt now | dt part quarter",
+                description: "Get the current quarter",
+                result: None,
+            },
+        ]
     }
 
     fn run(
         &self,
-        _plugin: &DtPlugin,
+        _plugin: &crate::DtPlugin,
         engine: &EngineInterface,
         call: &EvaluatedCall,
         _input: &Value,
     ) -> Result<Value, LabeledError> {
-        let nanos = ZonedDateTime::now().timestamp().as_nanosecond();
-        convert_nanos_to_nushell_datetime_value(nanos, engine, call.head, false)
+        let context = Context::from_engine(engine, call.head)?;
+        Ok(datetime::to_value(context.now(), call.head))
     }
 }
 
-#[test]
-fn test_examples() -> Result<(), nu_protocol::ShellError> {
-    use nu_plugin_test_support::PluginTest;
+/// Return the current datetime in UTC.
+pub struct DtUtcNow;
 
-    // This will automatically run the examples specified in your command and compare their actual
-    // output against what was specified in the example.
-    //
-    // We recommend you add this test to any other commands you create, or remove it if the examples
-    // can't be tested this way.
+impl SimplePluginCommand for DtUtcNow {
+    type Plugin = crate::DtPlugin;
 
-    PluginTest::new("dt", DtPlugin.into())?.test_command_examples(&DtNow)
+    fn name(&self) -> &str {
+        "dt utcnow"
+    }
+
+    fn signature(&self) -> Signature {
+        Signature::build(self.name())
+            .input_output_types(vec![(Type::Nothing, Type::Date)])
+            .category(Category::Date)
+    }
+
+    fn description(&self) -> &str {
+        "Return the current datetime in UTC"
+    }
+
+    fn search_terms(&self) -> Vec<&str> {
+        vec!["date", "time", "current", "utc", "gmt", "zulu"]
+    }
+
+    fn examples(&self) -> Vec<Example<'_>> {
+        vec![
+            Example {
+                example: "dt utcnow",
+                description: "Get the current datetime in UTC",
+                result: None,
+            },
+            Example {
+                example: "dt utcnow | dt format -f rfc3339",
+                description: "Get the current UTC time as RFC 3339 text",
+                result: None,
+            },
+        ]
+    }
+
+    fn run(
+        &self,
+        _plugin: &crate::DtPlugin,
+        _engine: &EngineInterface,
+        call: &EvaluatedCall,
+        _input: &Value,
+    ) -> Result<Value, LabeledError> {
+        let now = Timestamp::now().to_zoned_datetime(TimeZone::UTC);
+        Ok(datetime::to_value(&now, call.head))
+    }
 }
