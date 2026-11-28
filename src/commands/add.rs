@@ -1,14 +1,31 @@
-use super::utils::parse_datetime_string_add_nanos_optionally;
-use crate::DtPlugin;
-use jiff::Span as JiffSpan;
-use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
+//! `dt add`: add a span to datetimes, ported from bttf's
+//! `cmd/time/add.rs` (MIT OR Unlicense).
+
+use anyhow::Context as _;
+use jiff::ZonedDateTime;
+use nu_plugin::{EngineInterface, EvaluatedCall, PluginCommand};
 use nu_protocol::{
-    Category, Example, LabeledError, Signature, Span as NuSpan, Spanned, SyntaxShape, Value,
+    Category, Example, LabeledError, PipelineData, Signature, Span, SyntaxShape, Type, Value,
 };
+
+use crate::context::Context;
+use crate::{datetime, flags, input};
+
+/// Add a time span to datetimes, or several spans to one datetime.
+///
+/// The first argument is either a span, followed by the datetimes to add it
+/// to, or a datetime, followed by the spans to add to it. The remaining values
+/// come from the pipeline when no further arguments are given.
 pub struct DtAdd;
 
-impl SimplePluginCommand for DtAdd {
-    type Plugin = DtPlugin;
+/// The first argument of `dt add`, which decides how the rest are read.
+enum DateTimeOrSpan {
+    DateTime(ZonedDateTime),
+    Span(jiff::Span),
+}
+
+impl PluginCommand for DtAdd {
+    type Plugin = crate::DtPlugin;
 
     fn name(&self) -> &str {
         "dt add"
@@ -16,176 +33,160 @@ impl SimplePluginCommand for DtAdd {
 
     fn signature(&self) -> Signature {
         Signature::build(self.name())
-            .required(
-                "duration",
-                SyntaxShape::String,
-                "Duration to add to the provided in date and time",
+            .param(
+                flags::completed_positional(
+                    "duration-or-datetime",
+                    SyntaxShape::Any,
+                    "A duration (e.g. `1d`, `-1mo`, `P1DT2H`, `T1h`, a Nushell duration) to add \
+                     to the datetimes, or a datetime to add the durations to",
+                    datetime::KEYWORDS,
+                )
+                .required(),
             )
+            .param(
+                flags::completed_positional(
+                    "values",
+                    SyntaxShape::Any,
+                    "Datetimes (after a duration) or durations (after a datetime); read from the \
+                     pipeline when omitted",
+                    datetime::KEYWORDS,
+                )
+                .rest(),
+            )
+            .param(input::columns_flag())
+            .input_output_types(input::map_types(&[Type::Date, Type::Duration], Type::Date))
             .category(Category::Date)
     }
 
     fn description(&self) -> &str {
-        "Add a jiff duration to the provided in date and time"
+        "Add a duration to datetimes, or several durations to a datetime"
+    }
+
+    fn extra_description(&self) -> &str {
+        "Arithmetic is time zone aware: adding calendar units (years, months, weeks, days) \
+         keeps the wall clock time across daylight saving time changes, while adding time \
+         units (hours and smaller) adds exact elapsed time. Subtract with a negative duration such \
+         as `'-1d'` (quoted, since Nushell reads a leading `-` as a flag) or `1d ago`."
     }
 
     fn search_terms(&self) -> Vec<&str> {
-        vec!["date", "time", "addition", "math"]
+        vec![
+            "date",
+            "time",
+            "add",
+            "subtract",
+            "arithmetic",
+            "span",
+            "duration",
+        ]
     }
 
     fn examples(&self) -> Vec<Example<'_>> {
+        let date = datetime::example;
         vec![
             Example {
                 example: "'2017-08-25' | dt add 1d",
-                description: "Add jiff duration of 1 day to the provided date string in the local timezone",
-                result: Some(Value::test_string(
-                    "2017-08-26T00:00:00-05:00[America/Chicago]",
-                )),
+                description: "Add a day to a piped plain date, which is in the system time zone",
+                result: Some(date("2017-08-26T00:00:00-04:00[America/New_York]")),
             },
             Example {
                 example: "'2017-08-25T12:00:00' | dt add T1h",
-                description: "Add jiff duration of 1 hour to the provided date and time string in the local timezone",
-                result: Some(Value::test_string(
-                    "2017-08-25T13:00:00-05:00[America/Chicago]",
-                )),
+                description: "A leading T is ISO 8601's time part, so T1h is PT1H, one hour",
+                result: Some(date("2017-08-25T13:00:00-04:00[America/New_York]")),
             },
             Example {
-                example: "2017-08-25 | dt add 2w",
-                description: "Add jiff duration of 2 weeks to the provided nushell date in the local timezone",
-                result: Some(Value::test_string(
-                    "2017-09-08T00:00:00-05:00[America/Chicago]",
-                )),
+                example: "dt add 1mo '2024-01-31T00:00:00-05:00[America/New_York]'",
+                description: "Add 1 month, clamping to the last day of February",
+                result: Some(date("2024-02-29T00:00:00-05:00[America/New_York]")),
             },
             Example {
-                example: "dt now | dt add 2w",
-                description: "Add jiff duration of 2 weeks to the provided dt command date in the local timezone",
+                example: "dt add '2024-01-31T00:00:00-05:00[America/New_York]' 1w '1 year 2 days'",
+                description: "Give a datetime first to add several durations to it",
+                result: Some(Value::test_list(vec![
+                    date("2024-02-07T00:00:00-05:00[America/New_York]"),
+                    date("2025-02-02T00:00:00-05:00[America/New_York]"),
+                ])),
+            },
+            Example {
+                example: "dt add '-1d' '2024-03-10T12:00:00-04:00[America/New_York]'",
+                description: "Subtract a day across a daylight saving time change, keeping the wall clock time",
+                result: Some(date("2024-03-09T12:00:00-05:00[America/New_York]")),
+            },
+            Example {
+                example: "dt add '2011-12-31[Pacific/Apia]' '-1ns'",
+                description: "Time zone aware even when a day is skipped: Apia had no 2011-12-30",
+                result: Some(date("2011-12-29T23:59:59.999999999-10:00[Pacific/Apia]")),
+            },
+            Example {
+                example: "['2025-03-15T10:23:00-04:00[America/New_York]' '2025-07-04T09:00:00-04:00[America/New_York]'] | dt add 90min",
+                description: "Add a Nushell duration to piped datetimes",
+                result: Some(Value::test_list(vec![
+                    date("2025-03-15T11:53:00-04:00[America/New_York]"),
+                    date("2025-07-04T10:30:00-04:00[America/New_York]"),
+                ])),
+            },
+            Example {
+                example: "dt add 1d now",
+                description: "Add 1 day to the current time",
                 result: None,
             },
             Example {
-                example: "date now | dt add 2w",
-                description: "Add jiff duration of 2 weeks to the provided date command date in the local timezone",
-                result: None,
+                example: "{name: renewal, due: '2025-01-31T00:00:00Z'} | dt add 1mo --columns [due]",
+                description: "Add a duration to a record field",
+                result: Some(Value::test_record(
+                    nu_protocol::record! { "name" => Value::test_string("renewal"), "due" => crate::datetime::example("2025-02-28T00:00:00Z") },
+                )),
             },
         ]
     }
 
     fn run(
         &self,
-        _plugin: &DtPlugin,
-        _engine: &EngineInterface,
+        _plugin: &crate::DtPlugin,
+        engine: &EngineInterface,
         call: &EvaluatedCall,
-        input: &Value,
-    ) -> Result<Value, LabeledError> {
-        // From weirdan
-        // If no timezone is specified, assume local tz. Provide a way to override that. Alternatively, reject dates without a timezone.
-
-        let span: NuSpan = input.span();
-        // TODO: Accomodate negative jiff spans like -P1d
-        let mut duration_string: Spanned<String> = call.req(0)?;
-
-        // The jiff span is roughly comparable to this
-        // P(\d+y)?(\d+m)?(\d+w)?(\d+d)?(T(\d+h)?(\d+m)?(\d+s)?)?
-        // P = date designator
-        // y = years
-        // m = months
-        // w = weeks
-        // d = days
-        // T = time designator
-        // h = hours
-        // m = minutes
-        // s = seconds
-        // .000 = milliseconds
-        // .000000 = microseconds
-        // .000000000 = nanoseconds
-
-        // is it negative
-        if (duration_string.item.starts_with('-')
-            || duration_string.item.starts_with('+'))
-            // is it longer than 2
-            && duration_string.item.len() > 2
-            // is the 2nd character not a P
-            && duration_string.item.chars().nth(1).unwrap() != 'P'
-        {
-            duration_string.item.insert(1, 'P');
-        } else if !duration_string.item.starts_with('P') {
-            // else if it doesn't start with P, add it because jiff's span parser requires it
-            duration_string.item.insert(0, 'P');
-        }
-
-        let jiff_span: JiffSpan = duration_string.item.parse().map_err(|err| {
-            LabeledError::new(format!("Error parsing duration: {err}"))
-                .with_label(
-                    format!("error parsing {:?} as a jiff span", duration_string.item),
-                    duration_string.span,
-                )
-                .with_help(
-                    r#"These are the valid component abbreviations:
-+ = positive
-- = negative
-P = date designator (inferred if you forget it)
-y = years
-m = months
-w = weeks
-d = days
-T = time designator
-h = hours
-m = minutes
-s = seconds
-.000 = milliseconds
-.000000 = microseconds
-.000000000 = nanoseconds
-"#,
-                )
-        })?;
-
-        // eprintln!("Jiff span: {:?}", jiff_span);
-
-        let datetime = match input {
-            Value::Date { val, .. } => {
-                // so much easier just to output chrono as rfc 3339 and let jiff parse it
-
-                // parse_datetime_string_add_nanos_optionally(
-                //     &val.to_rfc3339(),
-                //     Some(duration_nanos as i64),
-                //     span,
-                //     None,
-                // )?
-
-                // Check for just a date like 2017-08-25 being passed in. If it is, then the time will be 00:00:00+00:00
-                let mut rfc3399 = val.to_rfc3339();
-                if let Some(date_only) = rfc3399.strip_suffix("T00:00:00+00:00") {
-                    rfc3399 = date_only.to_string();
-                }
-                parse_datetime_string_add_nanos_optionally(&rfc3399, None, span, Some(jiff_span))?
-            }
-            Value::String { val, .. } => {
-                // eprintln!("String: {:?}", val);
-                // parse_datetime_string_add_nanos_optionally(
-                //     val,
-                //     Some(duration_nanos as i64),
-                //     span,
-                //     None,
-                // )?
-                parse_datetime_string_add_nanos_optionally(val, None, span, Some(jiff_span))?
-            }
-            _ => {
-                return Err(LabeledError::new(
-                    "Expected a date or datetime in add".to_string(),
-                ));
+        input: PipelineData,
+    ) -> Result<PipelineData, LabeledError> {
+        let context = Context::from_engine(engine, call.head)?;
+        let first: Value = call.req(0)?;
+        let head = call.head;
+        let label = first.span();
+        let sums = match span_or_datetime(&first, &context)? {
+            DateTimeOrSpan::Span(span) => input::datetimes(call, input, 1, &context)?
+                .try_map(move |datetime| add(&datetime, span, label)),
+            DateTimeOrSpan::DateTime(datetime) => {
+                input::spans(call, input, 1)?.try_map(move |span| add(&datetime, span, head))
             }
         };
-        Ok(Value::string(datetime.to_string(), call.head))
+        sums.into_pipeline(head, engine.signals(), move |sum| {
+            datetime::to_value(&sum, head)
+        })
     }
 }
 
-#[test]
-fn test_examples() -> Result<(), nu_protocol::ShellError> {
-    use nu_plugin_test_support::PluginTest;
+/// Adds `span` to `datetime`, labeling overflow errors at `label`.
+fn add(
+    datetime: &ZonedDateTime,
+    span: jiff::Span,
+    label: Span,
+) -> Result<ZonedDateTime, LabeledError> {
+    datetime
+        .checked_add(span)
+        .with_context(|| format!("failed to add {span:#} to {datetime}"))
+        .map_err(|e| datetime::invalid("duration addition", e, label))
+}
 
-    // This will automatically run the examples specified in your command and compare their actual
-    // output against what was specified in the example.
-    //
-    // We recommend you add this test to any other commands you create, or remove it if the examples
-    // can't be tested this way.
-
-    PluginTest::new("dt", DtPlugin.into())?.test_command_examples(&DtAdd)
+/// Reads the first argument as a span if possible, else as a datetime, like bttf.
+fn span_or_datetime(value: &Value, context: &Context) -> Result<DateTimeOrSpan, LabeledError> {
+    match value {
+        Value::String { val, .. } => match crate::span::parse(val) {
+            Ok(span) => Ok(DateTimeOrSpan::Span(span)),
+            Err(_) => datetime::parse_flexible(val, context)
+                .map(DateTimeOrSpan::DateTime)
+                .context("failed to parse as datetime or as duration")
+                .map_err(|e| datetime::invalid("datetime or duration", e, value.span())),
+        },
+        Value::Duration { .. } => crate::span::from_value(value).map(DateTimeOrSpan::Span),
+        other => datetime::from_value_flexible(other, context).map(DateTimeOrSpan::DateTime),
+    }
 }

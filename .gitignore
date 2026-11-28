@@ -1,2 +1,8 @@
-/target
+# Generated files
+target/
+
+## File system
 .DS_Store
+
+## Editor
+.vscode

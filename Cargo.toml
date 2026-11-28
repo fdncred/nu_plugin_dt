@@ -1,33 +1,82 @@
 [package]
 name = "nu_plugin_dt"
-version = "0.2.0"
-authors = ["Darren Schroeder <343840+fdncred@users.noreply.github.com>"]
-edition = "2024"
-description = "a nushell plugin called dt"
+version = "0.3.0"
+authors = ["fdncred"]
+description = "Nushell plugin for datetimes, durations and time zones, built on Jiff"
 repository = "https://github.com/fdncred/nu_plugin_dt"
 license = "MIT"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+edition = "2024"
+rust-version = "1.97.1"
 
 [dependencies]
-# nushell dependencies
+# Nushell plugin dependencies
 nu-plugin = "0.117.0"
 nu-protocol = "0.117.0"
+
+# Error handling for parsers ported from bttf (context chains like bttf's)
+anyhow = "1.0.105"
+# Byte string helpers for tag data and `untag -f` escape handling (as bttf)
+bstr = { version = "1.14.0", default-features = false, features = ["std"] }
+# Datetime library behind every command
+jiff = { version = "1.0.3", features = [
+    "logging",
+    "serde",
+    "tzdb-bundle-always",
+] }
+
+# Memory maps for large files searched by `dt tag-files` (`--mmap`)
+memmap2 = "0.9.12"
+# Nushell's tilde and dot expansion for paths given to the tag commands
 nu-path = "0.117.0"
+# Nushell's LC_ALL / LC_TIME / LANG lookup, so `%c` uses the same locale as `format date`
+nu-utils = "0.117.0"
+# Multi-pattern regex search with capture groups behind tag extraction (as bttf)
+regex-automata = { version = "0.4.19", default-features = false, features = [
+    "std",
+    "syntax",
+    "perf",
+    "unicode",
+    "meta",
+    "nfa",
+    "dfa-onepass",
+    "hybrid",
+] }
+# Parses `-e/--regex` patterns and the built-in extraction patterns
+regex-syntax = "0.8.12"
+# Reads bttf's JSON lines tagged data in `dt untag`
+serde_json = "1.0.154"
+# ICU4X locale formatting for `%c`, `%x`, `%X` and `%r` (the `locale` feature)
+icu_calendar = { version = "2.3.0", optional = true }
+icu_datetime = { version = "2.3.0", optional = true }
+icu_locale = { version = "2.4.0", optional = true }
+icu_time = { version = "2.4.0", optional = true }
+jiff-icu = { version = "1.0.0", optional = true }
+writeable = { version = "0.6.4", optional = true }
 
-# for local development, you can use a path dependency
-# nu-plugin = { version = "0.102.1", path = "../nushell/crates/nu-plugin" }
-# nu-protocol = { version = "0.102.1", path = "../nushell/crates/nu-protocol" }
-# nu-path = { version = "0.102.1", path = "../nushell/crates/nu-path" }
-
-jiff = { version = "1.0.3", features = ["logging", "serde"] }
-# parse_datetime = "0.13.0"
-
-[lints.clippy]
-# `nu_protocol::ShellError` is large by design and is the error type nushell's plugin
-# APIs require; nushell allows this lint workspace-wide for the same reason.
-result_large_err = "allow"
+[features]
+# Locale-aware strftime directives, on by default as in bttf.
+default = ["locale"]
+locale = [
+    "dep:icu_calendar",
+    "dep:icu_datetime",
+    "dep:icu_locale",
+    "dep:icu_time",
+    "dep:jiff-icu",
+    "dep:writeable",
+]
 
 [dev-dependencies]
+# Snapshot assertions for the recurrence rule engine tests
+insta = "1.42.2"
 nu-plugin-test-support = "0.117.0"
-# nu-plugin-test-support = { path = "../nushell/crates/nu-plugin-test-support", version = "0.105.1" }
+
+# Build against Nushell's main branch from a local checkout next to this repo
+# (`../nushell`), whose `date` values are backed by jiff. Its other crates come
+# along as path dependencies of these. This is required until a Nushell release
+# ships jiff-based dates: the crates.io releases still use chrono.
+[patch.crates-io]
+nu-path = { path = "../nushell/crates/nu-path" }
+nu-plugin = { path = "../nushell/crates/nu-plugin" }
+nu-plugin-test-support = { path = "../nushell/crates/nu-plugin-test-support" }
+nu-protocol = { path = "../nushell/crates/nu-protocol" }
+nu-utils = { path = "../nushell/crates/nu-utils" }

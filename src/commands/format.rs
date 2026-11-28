@@ -1,17 +1,96 @@
-use super::utils::{
-    parse_datetime_string_add_nanos_optionally, unix_timestamp_in_seconds_to_local_zoned,
-};
-use crate::DtPlugin;
-use jiff::{ZonedDateTime, fmt::rfc2822};
-use nu_plugin::{EngineInterface, EvaluatedCall, SimplePluginCommand};
+//! `dt format`: print datetimes in a format, ported from bttf's
+//! `cmd/time/fmt.rs` (MIT OR Unlicense).
+
+use jiff::ZonedDateTime;
+use nu_plugin::{EngineInterface, EvaluatedCall, PluginCommand};
 use nu_protocol::{
-    Category, Example, LabeledError, Signature, Span as NuSpan, SyntaxShape, Value, record,
+    Category, Example, LabeledError, PipelineData, Signature, Span, SyntaxShape, Type, Value,
+    record,
 };
 
+use crate::context::Context;
+use crate::format::{self, Format};
+use crate::locale::StrtimeConfig;
+use crate::{datetime, flags, input, locale, timezone};
+
+/// Builds the `--list` table: each named format and `strftime` directive, its
+/// text for `now`, and its description.
+///
+/// Control characters such as `%n` show escaped (`\n`) so the table stays
+/// readable. A directive that cannot format `now` (`%Z` in a zone with no
+/// abbreviation) shows `null` rather than failing the whole table.
+fn format_table(config: &StrtimeConfig, now: &ZonedDateTime, span: Span) -> Value {
+    let rows = format::FORMAT_LIST
+        .iter()
+        .map(|(name, description)| {
+            let now_text = Format::parse_name(name)
+                .and_then(|format| format.format(config, now))
+                .map_or_else(
+                    |_| Value::nothing(span),
+                    |text| Value::string(escape_control(text), span),
+                );
+            Value::record(
+                record! {
+                    "format" => Value::string(*name, span),
+                    "now" => now_text,
+                    "description" => Value::string(*description, span),
+                },
+                span,
+            )
+        })
+        .collect();
+    Value::list(rows, span)
+}
+
+/// Reads the format from `-f`, or else from the first argument when that is a
+/// format (`%A`, `rfc2822`), as in Nushell's `format date`. No datetime
+/// contains `%` or is a format name, so the two cannot be confused.
+///
+/// Returns the format and the index of the first datetime argument.
+///
+/// # Errors
+///
+/// Returns a `LabeledError` if `-f` is not a format.
+fn format_and_first_datetime(call: &EvaluatedCall) -> Result<(Format, usize), LabeledError> {
+    if let Some(format) = flags::parsed_flag(call, "format", Format::parse_name)? {
+        return Ok((format, 0));
+    }
+    // The `?` inside the closure returns `None` from it when the argument is not a string.
+    let positional = call
+        .nth(0)
+        .and_then(|value| Format::parse_name(value.as_str().ok()?).ok());
+    Ok(match positional {
+        Some(format) => (format, 1),
+        None => (Format::default(), 0),
+    })
+}
+
+/// Escapes control characters (the newline from `%n`, the tab from `%t`) so a
+/// table cell stays on one line. Other characters are kept as they are, such as
+/// the narrow no-break space some locales put before AM and PM.
+fn escape_control(text: String) -> String {
+    if !text.contains(char::is_control) {
+        return text;
+    }
+    let mut escaped = String::with_capacity(text.len() + 2);
+    for character in text.chars() {
+        if character.is_control() {
+            escaped.extend(character.escape_default());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
+/// Print a datetime in a particular format.
+///
+/// Datetimes come from the arguments, or from the pipeline when there are none
+/// (where tagged data keeps its data and has its tags formatted).
 pub struct DtFormat;
 
-impl SimplePluginCommand for DtFormat {
-    type Plugin = DtPlugin;
+impl PluginCommand for DtFormat {
+    type Plugin = crate::DtPlugin;
 
     fn name(&self) -> &str {
         "dt format"
@@ -19,484 +98,264 @@ impl SimplePluginCommand for DtFormat {
 
     fn signature(&self) -> Signature {
         Signature::build(self.name())
-            .optional(
-                "format",
-                SyntaxShape::String,
-                "Format string to use to format the date/datetime",
+            .param(
+                flags::completed_positional(
+                    "datetimes",
+                    SyntaxShape::Any,
+                    "Datetimes to format (e.g. `now`, `'-1d'`, `2025-03-15T00:00Z`); read from \
+                     the pipeline when omitted. Without -f, a first argument that is a format \
+                     (`%A`, `rfc2822`) is the format, as in `format date`",
+                    datetime::KEYWORDS,
+                )
+                .rest(),
             )
+            .param(flags::completed_flag(
+                "format",
+                Some('f'),
+                SyntaxShape::String,
+                "Print datetimes in this format: rfc9557 (default), rfc3339, rfc2822, rfc9110 \
+                 or a strftime-style string such as '%Y-%m-%d %H:%M:%S %Z'",
+                format::PRINT_COMPLETIONS,
+            ))
+            .param(flags::completed_flag(
+                "time-zone",
+                Some('z'),
+                SyntaxShape::String,
+                "Convert each datetime to this time zone before formatting, so `%Z`, `%Q` and \
+                 rfc9557 show its name (Nushell dates only keep an offset)",
+                timezone::completions(),
+            ))
             .switch(
                 "list",
-                "List of Display Formats supported by Jiff",
+                "List every named format and strftime directive with its text now, instead of \
+                 formatting",
                 Some('l'),
             )
+            .param(input::columns_flag())
+            .input_output_types(input::map_types(&[Type::Date], Type::String))
             .category(Category::Date)
     }
 
     fn description(&self) -> &str {
-        "Print the date or datetime in the specified format"
+        "Print datetimes in a particular format"
+    }
+
+    fn extra_description(&self) -> &str {
+        "Formats: rfc9557 `2025-03-15T10:23:00-04:00[America/New_York]` (default), rfc3339 \
+         `2025-03-15T10:23:00-04:00`, rfc2822 `Sat, 15 Mar 2025 10:23:00 -0400`, rfc9110 \
+         `Sat, 15 Mar 2025 14:23:00 GMT`, or a strftime-style string (any string containing `%`). \
+         The format goes in -f, or first among the arguments as in `format date`. \
+         `dt format --list` shows every format and directive with its text now (in the -z \
+         time zone when given). Directives take padding flags `_`, `-`, `0`, `^`, `#` and \
+         widths such as %3f. The locale directives %c, %x, %X and %r \
+         use the same locale as Nushell's `format date`: `$env.LC_ALL`, then `$env.LC_TIME`, \
+         then `$env.LANG`, then the system locale."
     }
 
     fn search_terms(&self) -> Vec<&str> {
-        vec!["date", "time", "current", "print", "strftime", "strptime"]
+        vec![
+            "date", "time", "format", "strftime", "print", "rfc3339", "rfc2822",
+        ]
     }
 
     fn examples(&self) -> Vec<Example<'_>> {
-        vec![Example {
-            example: "'07/09/24' | dt format %A",
-            description: "Print the full weekday",
-            result: Some(Value::test_string("Tuesday".to_string())),
-        }]
+        let text = |text: &str| Value::string(text, Span::unknown());
+        vec![
+            Example {
+                example: "dt format -f '%B %d, %Y' '2025-03-15T10:23:00-04:00[America/New_York]'",
+                description: "Format a datetime as a date with the month written out",
+                result: Some(text("March 15, 2025")),
+            },
+            Example {
+                example: "dt format -f rfc2822 '2025-03-15T14:23:00Z' '2025-07-04T16:00:00Z'",
+                description: "Format several datetimes as RFC 2822 timestamps",
+                result: Some(Value::test_list(vec![
+                    text("Sat, 15 Mar 2025 14:23:00 +0000"),
+                    text("Fri, 4 Jul 2025 16:00:00 +0000"),
+                ])),
+            },
+            Example {
+                example: "'07/09/24' | dt format %A",
+                description: "Give the format as the first argument, as in `format date`",
+                result: Some(text("Tuesday")),
+            },
+            Example {
+                example: "dt format rfc2822 '2025-03-15T14:23:00Z'",
+                description: "Give a named format first, then the datetimes",
+                result: Some(text("Sat, 15 Mar 2025 14:23:00 +0000")),
+            },
+            Example {
+                example: "dt format -f rfc9557 '2025-03-15'",
+                description: "Print the first instant of a date in the system time zone",
+                result: Some(text("2025-03-15T00:00:00-04:00[America/New_York]")),
+            },
+            Example {
+                example: "dt format -f '%A %Y-%m-%d %H:%M:%S %:z %Z %Q' '2025-03-15T10:23:00-04:00[America/New_York]'",
+                description: "Show the weekday, offset, abbreviation and time zone name",
+                result: Some(text(
+                    "Saturday 2025-03-15 10:23:00 -04:00 EDT America/New_York",
+                )),
+            },
+            Example {
+                example: "'2025-03-15T10:23:00-04:00[America/New_York]' | dt format -z Asia/Kolkata -f '%Y-%m-%d %H:%M %Z'",
+                description: "Format a datetime in another time zone, with its abbreviation",
+                result: Some(text("2025-03-15 19:53 IST")),
+            },
+            Example {
+                example: "{tags: [{value: '2025-03-15T14:23:00Z', range: [4, 24]}], data: 'at 2025-03-15T14:23:00Z'} | dt format -f '%s'",
+                description: "Format the datetimes tagged in data as Unix timestamps",
+                result: Some(Value::test_record(nu_protocol::record! {
+                    "tags" => Value::test_list(vec![Value::test_record(nu_protocol::record! {
+                        "value" => text("1742048580"),
+                        "range" => Value::test_list(vec![Value::test_int(4), Value::test_int(24)]),
+                    })]),
+                    "data" => text("at 2025-03-15T14:23:00Z"),
+                })),
+            },
+            Example {
+                example: "dt format --list",
+                description: "List every format and directive with its text now",
+                result: None,
+            },
+            Example {
+                example: "dt format --list -z Asia/Tokyo | where format =~ 'z|Q|Z'",
+                description: "See the time zone directives for another zone",
+                result: None,
+            },
+            Example {
+                example: "with-env {LC_ALL: de_DE} { dt format -f '%c' now }",
+                description: "Format the current time in a locale",
+                result: None,
+            },
+            Example {
+                example: "[[file changed]; [a.txt '2025-03-15T14:23:00Z']] | dt format -f '%Y-%m-%d' --columns [changed]",
+                description: "Format a table column, e.g. the `modified` column of `ls`",
+                result: Some(Value::test_list(vec![Value::test_record(
+                    nu_protocol::record! { "file" => Value::test_string("a.txt"), "changed" => Value::test_string("2025-03-15") },
+                )])),
+            },
+        ]
     }
 
     fn run(
         &self,
-        _plugin: &DtPlugin,
-        _engine: &EngineInterface,
+        _plugin: &crate::DtPlugin,
+        engine: &EngineInterface,
         call: &EvaluatedCall,
-        input: &Value,
-    ) -> Result<Value, LabeledError> {
-        let span = input.span();
-        let list = call.has_flag("list")?;
-        if list {
-            return Ok(generate_strftime_list(span, false));
+        input: PipelineData,
+    ) -> Result<PipelineData, LabeledError> {
+        let context = Context::from_engine(engine, call.head)?;
+        let (format, first_datetime) = format_and_first_datetime(call)?;
+        let locale = locale::from_env(engine, call.head)?;
+        let time_zone = match call.get_flag::<Value>("time-zone")? {
+            Some(value) => Some(timezone::from_value(&value, &context)?),
+            None => None,
+        };
+        let head = call.head;
+        if call.has_flag("list")? {
+            let now = match &time_zone {
+                Some(time_zone) => context.now().with_time_zone(time_zone.clone()),
+                None => context.now().clone(),
+            };
+            let table =
+                locale::with_strtime_config(&locale, |config| format_table(config, &now, head))
+                    .map_err(|e| datetime::invalid("locale", e, head))?;
+            return Ok(PipelineData::value(table, None));
         }
-
-        let format_param: Option<String> = call.req(0)?;
-        let format_string = match format_param {
-            Some(format) => format,
-            None => {
-                return Err(LabeledError::new(
-                    "Expected a format string in format".to_string(),
-                ));
-            }
-        };
-
-        let datetime = match input {
-            Value::Date { val, .. } => {
-                // so much easier just to output chrono as rfc 3339 and let jiff parse it
-                parse_datetime_string_add_nanos_optionally(&val.to_rfc3339(), None, span, None)?
-            }
-            Value::String { val, .. } => {
-                // eprintln!("String: {:?}", val);
-                parse_datetime_string_add_nanos_optionally(val, None, span, None)?
-            }
-            Value::Int { val, .. } => {
-                // eprintln!("Int: {:?}", val);
-                let dt_str = unix_timestamp_in_seconds_to_local_zoned(*val)?;
-                parse_datetime_string_add_nanos_optionally(&dt_str, None, span, None)?
-            }
-            _ => {
-                return Err(LabeledError::new(
-                    "Expected a date or datetime in add".to_string(),
-                ));
-            }
-        };
-
-        let formatted_dt = if format_string == "%+" {
-            datetime.strftime("%FT%T%:z").to_string() // RFC 3339
-        } else if format_string == "%c" {
-            rfc2822::to_string(&datetime).unwrap_or_default()
-        } else {
-            datetime.strftime(&format_string).to_string()
-        };
-
-        // let formatted_dt = strtime::format(format_string.clone(), &datetime).map_err(|err| {
-        //     LabeledError::new(format!("Error formatting datetime: {:?}", err)).with_label(
-        //         format!("Error with format string: {}", format_string.clone()),
-        //         span,
-        //     )
-        // })?;
-        Ok(Value::string(formatted_dt, span))
+        input::datetimes(call, input, first_datetime, &context)?
+            .try_map(move |datetime| {
+                let datetime = match &time_zone {
+                    Some(time_zone) => datetime.with_time_zone(time_zone.clone()),
+                    None => datetime,
+                };
+                locale::with_strtime_config(&locale, |config| format.format(config, &datetime))
+                    // The outer error is building the locale, the inner one formatting.
+                    .and_then(|formatted| formatted)
+                    .map_err(|e| datetime::invalid("datetime format", e, head))
+            })
+            .into_pipeline(head, engine.signals(), move |formatted| {
+                Value::string(formatted, head)
+            })
     }
 }
 
-// ❯ http get "https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html" | query web -t [Specifier Example Description]                                                                            34  01:34:51 PM
-// ╭─#──┬─Specifier──┬─────────Example──────────┬────────────────────────────Description─────────────────────────────╮
-// │ 0  │ %%         │ %%                       │ A literal %.                                                       │
-// │ 1  │ %A, %a     │ Sunday, Sun              │ The full and abbreviated weekday, respectively.                    │
-// │ 2  │ %B, %b, %h │ June, Jun, Jun           │ The full and abbreviated month name, respectively.                 │
-// │ 3  │ %D         │ 7/14/24                  │ Equivalent to %m/%d/%y.                                            │
-// │ 4  │ %d, %e     │ 25,  5                   │ The day of the month. %d is zero-padded, %e is space padded.       │
-// │ 5  │ %F         │ 2024-07-14               │ Equivalent to %Y-%m-%d.                                            │
-// │ 6  │ %f         │ 000456                   │ Fractional seconds, up to nanosecond precision.                    │
-// │ 7  │ %.f        │ .000456                  │ Optional fractional seconds, with dot, up to nanosecond precision. │
-// │ 8  │ %H         │ 23                       │ The hour in a 24 hour clock. Zero padded.                          │
-// │ 9  │ %I         │ 11                       │ The hour in a 12 hour clock. Zero padded.                          │
-// │ 10 │ %M         │ 04                       │ The minute. Zero padded.                                           │
-// │ 11 │ %m         │ 01                       │ The month. Zero padded.                                            │
-// │ 12 │ %P         │ am                       │ Whether the time is in the AM or PM, lowercase.                    │
-// │ 13 │ %p         │ PM                       │ Whether the time is in the AM or PM, uppercase.                    │
-// │ 14 │ %S         │ 59                       │ The second. Zero padded.                                           │
-// │ 15 │ %T         │ 23:30:59                 │ Equivalent to %H:%M:%S.                                            │
-// │ 16 │ %V         │ America/New_York, +0530  │ An IANA time zone identifier, or %z if one doesn’t exist.          │
-// │ 17 │ %:V        │ America/New_York, +05:30 │ An IANA time zone identifier, or %:z if one doesn’t exist.         │
-// │ 18 │ %Y         │ 2024                     │ A full year, including century. Zero padded to 4 digits.           │
-// │ 19 │ %y         │ 24                       │ A two-digit year. Represents only 1969-2068. Zero padded.          │
-// │ 20 │ %Z         │ EDT                      │ A time zone abbreviation. Supported when formatting only.          │
-// │ 21 │ %z         │ +0530                    │ A time zone offset in the format [+-]HHMM[SS].                     │
-// │ 22 │ %:z        │ +05:30                   │ A time zone offset in the format [+-]HH:MM[:SS].                   │
-// ╰─#──┴─Specifier──┴─────────Example──────────┴────────────────────────────Description─────────────────────────────╯
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
 
-/// Generates a table containing available datetime format specifiers
-///
-/// # Arguments
-/// * `head` - use the call's head
-/// * `show_parse_only_formats` - whether parse-only format specifiers (that can't be outputted) should be shown. Should only be used for `into datetime`, not `format date`
-pub fn generate_strftime_list(head: NuSpan, show_parse_only_formats: bool) -> Value {
-    // let now = Local::now();
-    let now = ZonedDateTime::now();
+    use nu_protocol::IntoSpanned;
 
-    struct FormatSpecification<'a> {
-        spec: &'a str,
-        description: &'a str,
+    use super::*;
+    use crate::locale::Locale;
+
+    #[test]
+    fn a_first_argument_that_is_a_format_is_the_format() {
+        let span = Span::test_data();
+        let read = |call: EvaluatedCall| format_and_first_datetime(&call).expect("valid format");
+        let strftime = Format::Strtime("%A".to_string());
+        assert_eq!(
+            read(EvaluatedCall::new(span).with_positional(Value::test_string("%A"))),
+            (strftime.clone(), 1)
+        );
+        assert_eq!(
+            read(EvaluatedCall::new(span).with_positional(Value::test_string("rfc2822"))),
+            (Format::Rfc2822, 1)
+        );
+        assert_eq!(
+            read(EvaluatedCall::new(span).with_positional(Value::test_string("2025-03-15"))),
+            (Format::default(), 0)
+        );
+        assert_eq!(read(EvaluatedCall::new(span)), (Format::default(), 0));
+        let with_flag = EvaluatedCall::new(span)
+            .with_named("format".into_spanned(span), Value::test_string("%A"))
+            .with_positional(Value::test_string("rfc2822"));
+        assert_eq!(read(with_flag), (strftime, 0), "-f wins over arguments");
     }
 
-    let specifications = [
-        FormatSpecification {
-            spec: "%%",
-            description: "A literal %.",
-        },
-        FormatSpecification {
-            spec: "%+",
-            description: "ISO 8601 / RFC 3339 date & time format.",
-        },
-        FormatSpecification {
-            spec: "%A",
-            description: "The full weekday.",
-        },
-        FormatSpecification {
-            spec: "%a",
-            description: "The abbreviated weekday.",
-        },
-        FormatSpecification {
-            spec: "%B",
-            description: "The full month name.",
-        },
-        FormatSpecification {
-            spec: "%b",
-            description: "The abbreviated month name.",
-        },
-        FormatSpecification {
-            spec: "%h",
-            description: "The abbreviated month name.",
-        },
-        FormatSpecification {
-            spec: "%C",
-            description: "The century of the year. No padding.",
-        },
-        FormatSpecification {
-            spec: "%c",
-            description: "Locale's date and time in rfc2822 format (e.g., Wed, 2 Oct 2024 12:53:44 -0500).",
-        },
-        FormatSpecification {
-            spec: "%D",
-            description: "Equivalent to %m/%d/%y.",
-        },
-        FormatSpecification {
-            spec: "%d",
-            description: "The day of the month. Zero-padded.",
-        },
-        FormatSpecification {
-            spec: "%e",
-            description: "The day of the month. Space padded.",
-        },
-        FormatSpecification {
-            spec: "%F",
-            description: "Equivalent to %Y-%m-%d.",
-        },
-        FormatSpecification {
-            spec: "%f",
-            description: "Fractional seconds, up to nanosecond precision.",
-        },
-        FormatSpecification {
-            spec: "%.f",
-            description: "Optional fractional seconds, with dot, up to nanosecond precision..",
-        },
-        FormatSpecification {
-            spec: "%.3f",
-            description: "Similar to .%f but left-aligned but fixed to a length of 3.",
-        },
-        FormatSpecification {
-            spec: "%.6f",
-            description: "Similar to .%f but left-aligned but fixed to a length of 6.",
-        },
-        FormatSpecification {
-            spec: "%.9f",
-            description: "Similar to .%f but left-aligned but fixed to a length of 9.",
-        },
-        FormatSpecification {
-            spec: "%3f",
-            description: "Similar to %.3f but without the leading dot.",
-        },
-        FormatSpecification {
-            spec: "%6f",
-            description: "Similar to %.6f but without the leading dot.",
-        },
-        FormatSpecification {
-            spec: "%9f",
-            description: "Similar to %.9f but without the leading dot.",
-        },
-        FormatSpecification {
-            spec: "%G",
-            description: "An ISO 8601 week-based year. Zero padded to 4 digits.",
-        },
-        FormatSpecification {
-            spec: "%g",
-            description: "A two-digit ISO 8601 week-based year. Represents only 1969-2068. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%H",
-            description: "The hour in a 24 hour clock. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%I",
-            description: "The hour in a 12 hour clock. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%j",
-            description: "The day of the year. Range is 1..=366. Zero padded to 3 digits.",
-        },
-        FormatSpecification {
-            spec: "%k",
-            description: "The hour in a 24 hour clock. Space padded.",
-        },
-        FormatSpecification {
-            spec: "%l",
-            description: "The hour in a 12 hour clock. Space padded.",
-        },
-        FormatSpecification {
-            spec: "%M",
-            description: "The minute. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%m",
-            description: "The month. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%n",
-            description: "Formats as a newline character. Parses arbitrary whitespace.",
-        },
-        FormatSpecification {
-            spec: "%P",
-            description: "Whether the time is in the am or pm, lowercase. (am/pm)",
-        },
-        FormatSpecification {
-            spec: "%p",
-            description: "Whether the time is in the AM or PM, uppercase. (AM/PM)",
-        },
-        FormatSpecification {
-            spec: "%Q",
-            description: "An IANA time zone identifier, or %z if one doesn’t exist.",
-        },
-        FormatSpecification {
-            spec: "%:Q",
-            description: "An IANA time zone identifier, or %:z if one doesn’t exist.",
-        },
-        FormatSpecification {
-            spec: "%R",
-            description: "Equivalent to %H:%M.",
-        },
-        FormatSpecification {
-            spec: "%S",
-            description: "The second. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%s",
-            description: "A Unix timestamp, in seconds.",
-        },
-        FormatSpecification {
-            spec: "%T",
-            description: "Equivalent to %H:%M:%S.",
-        },
-        FormatSpecification {
-            spec: "%t",
-            description: "Formats as a tab character. Parses arbitrary whitespace.",
-        },
-        FormatSpecification {
-            spec: "%U",
-            description: "Week number. Week 1 is the first week starting with a Sunday. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%u",
-            description: "The day of the week beginning with Monday at 1.",
-        },
-        FormatSpecification {
-            spec: "%V",
-            description: "Week number in the ISO 8601 week-based calendar. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%W",
-            description: "Week number. Week 1 is the first week starting with a Monday. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%w",
-            description: "The day of the week beginning with Sunday at 0.",
-        },
-        FormatSpecification {
-            spec: "%Y",
-            description: "A full year, including century. Zero padded to 4 digits.",
-        },
-        FormatSpecification {
-            spec: "%y",
-            description: "A two-digit year. Represents only 1969-2068. Zero padded.",
-        },
-        FormatSpecification {
-            spec: "%Z",
-            description: "A time zone abbreviation. Supported when formatting only.",
-        },
-        FormatSpecification {
-            spec: "%z",
-            description: "A time zone offset in the format [+-]HHMM[SS].",
-        },
-        FormatSpecification {
-            spec: "%:z",
-            description: "A time zone offset in the format [+-]HH:MM[:SS].",
-        },
-        // FormatSpecification {
-        //     spec: "%C",
-        //     description: "The proleptic Gregorian year divided by 100, zero-padded to 2 digits.",
-        // },
-        // FormatSpecification {
-        //     spec: "%w",
-        //     description: "Sunday = 0, Monday = 1, ..., Saturday = 6.",
-        // },
-        // FormatSpecification {
-        //     spec: "%u",
-        //     description: "Monday = 1, Tuesday = 2, ..., Sunday = 7. (ISO 8601)",
-        // },
-        // FormatSpecification {
-        //     spec: "%U",
-        //     description: "Week number starting with Sunday (00--53), zero-padded to 2 digits.",
-        // },
-        // FormatSpecification {
-        //     spec: "%W",
-        //     description:
-        //         "Same as %U, but week 1 starts with the first Monday in that year instead.",
-        // },
-        // FormatSpecification {
-        //     spec: "%G",
-        //     description: "Same as %Y but uses the year number in ISO 8601 week date.",
-        // },
-        // FormatSpecification {
-        //     spec: "%g",
-        //     description: "Same as %y but uses the year number in ISO 8601 week date.",
-        // },
-        // FormatSpecification {
-        //     spec: "%j",
-        //     description: "Day of the year (001--366), zero-padded to 3 digits.",
-        // },
-        // FormatSpecification {
-        //     spec: "%x",
-        //     description: "Locale's date representation (e.g., 12/31/99).",
-        // },
-        // FormatSpecification {
-        //     spec: "%v",
-        //     description: "Day-month-year format. Same as %e-%b-%Y.",
-        // },
-        // FormatSpecification {
-        //     spec: "%k",
-        //     description: "Same as %H but space-padded. Same as %_H.",
-        // },
-        // FormatSpecification {
-        //     spec: "%l",
-        //     description: "Same as %I but space-padded. Same as %_I.",
-        // },
-        // FormatSpecification {
-        //     spec: "%R",
-        //     description: "Hour-minute format. Same as %H:%M.",
-        // },
-        // FormatSpecification {
-        //     spec: "%X",
-        //     description: "Locale's time representation (e.g., 23:13:48).",
-        // },
-        // FormatSpecification {
-        //     spec: "%r",
-        //     description: "Hour-minute-second format in 12-hour clocks. Same as %I:%M:%S %p.",
-        // },
-        // FormatSpecification {
-        //     spec: "%c",
-        //     description: "Locale's date and time (e.g., Thu Mar 3 23:05:25 2005).",
-        // },
-        // FormatSpecification {
-        //     spec: "%+",
-        //     description: "ISO 8601 / RFC 3339 date & time format.",
-        // },
-        // FormatSpecification {
-        //     spec: "%s",
-        //     description: "UNIX timestamp, the number of seconds since 1970-01-01",
-        // },
-        // FormatSpecification {
-        //     spec: "%t",
-        //     description: "Literal tab (\\t).",
-        // },
-        // FormatSpecification {
-        //     spec: "%n",
-        //     description: "Literal newline (\\n).",
-        // },
-    ];
+    #[test]
+    fn only_control_characters_are_escaped() {
+        assert_eq!(escape_control("a\nb\tc".to_string()), "a\\nb\\tc");
+        assert_eq!(
+            escape_control("12:31\u{202f}PM".to_string()),
+            "12:31\u{202f}PM"
+        );
+        assert_eq!(escape_control("Sa., 28.11.".to_string()), "Sa., 28.11.");
+    }
 
-    let mut records = specifications
-        .iter()
-        .map(|s| {
-            Value::record(
-                record! {
-                    "Specification" => Value::string(s.spec, head),
-                    "Example" => {
-                        if s.spec == "%+" {
-                            Value::string(now.strftime("%FT%T%:z").to_string(), head)
-                        } else if s.spec == "%c" {
-                            let rfc2822 = rfc2822::to_string(&now).unwrap_or_default();
-                            Value::string(rfc2822, head)
-                        } else if s.spec == "%n" {
-                            Value::string("\\n", head)
-                        } else if s.spec == "%t" {
-                            Value::string("\\t", head)
-                        }
-                        else {
-                            Value::string(now.strftime(s.spec).to_string(), head)
-                        }
-                    },
-                    "Description" => Value::string(s.description, head),
-                },
-                head,
-            )
+    #[test]
+    fn format_table_formats_every_entry_once() {
+        let now: ZonedDateTime = "2025-03-15T10:23:00.5-04:00[America/New_York]"
+            .parse()
+            .expect("valid datetime");
+        let table = locale::with_strtime_config(&Locale::unknown(), |config| {
+            format_table(config, &now, Span::test_data())
         })
-        .collect::<Vec<Value>>();
-
-    if show_parse_only_formats {
-        // now.format("%#z") will panic since it is parse-only
-        // so here we emulate how it will look:
-        let example = now
-            .strftime("%:z") // e.g. +09:30
-            .to_string()
-            .get(0..3) // +09:30 -> +09
-            .unwrap_or("")
-            .to_string();
-
-        let description = "Parsing only: Same as %z but allows minutes to be missing or present.";
-
-        records.push(Value::record(
-            record! {
-                "Specification" => Value::string("%#z", head),
-                "Example" => Value::string(example, head),
-                "Description" => Value::string(description, head),
-            },
-            head,
-        ));
+        .expect("root locale");
+        let Value::List { vals: rows, .. } = table else {
+            panic!("--list gives a list");
+        };
+        assert_eq!(rows.len(), format::FORMAT_LIST.len());
+        let mut seen = HashSet::new();
+        for row in &rows {
+            let name = row.get_data_by_key("format").expect("format column");
+            let name = name.as_str().expect("format name").to_string();
+            assert!(seen.insert(name.clone()), "{name} is listed twice");
+            let now_text = row.get_data_by_key("now").expect("now column");
+            assert!(now_text.as_str().is_ok(), "{name} failed to format");
+        }
+        let now_of = |name: &str| {
+            rows.iter()
+                .find(|row| row.get_data_by_key("format") == Some(Value::test_string(name)))
+                .and_then(|row| row.get_data_by_key("now"))
+                .expect("row for format")
+        };
+        assert_eq!(now_of("%q"), Value::test_string("1"));
+        assert_eq!(now_of("%.f"), Value::test_string(".5"));
+        assert_eq!(now_of("%n"), Value::test_string("\\n"));
+        assert_eq!(now_of("%Q"), Value::test_string("America/New_York"));
+        assert_eq!(
+            now_of("rfc9557"),
+            Value::test_string("2025-03-15T10:23:00.5-04:00[America/New_York]")
+        );
     }
-
-    Value::list(records, head)
-}
-
-#[test]
-fn test_examples() -> Result<(), nu_protocol::ShellError> {
-    use nu_plugin_test_support::PluginTest;
-
-    // This will automatically run the examples specified in your command and compare their actual
-    // output against what was specified in the example.
-    //
-    // We recommend you add this test to any other commands you create, or remove it if the examples
-    // can't be tested this way.
-
-    PluginTest::new("dt", DtPlugin.into())?.test_command_examples(&DtFormat)
 }
