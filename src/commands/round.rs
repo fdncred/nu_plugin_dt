@@ -81,30 +81,30 @@ impl PluginCommand for DtRound {
                 result: Some(date("2025-03-09T00:00:00-05:00[America/New_York]")),
             },
             Example {
-                example: "dt round -s minute -i 30 '2025-11-02T01:29-04[America/New_York]' '2025-11-02T01:29-05[America/New_York]'",
+                example: "dt round -s minute -i 30 '2025-11-02T01:29-04[America/New_York]' '2025-11-02T01:29-05[America/New_York]' | dt format -z America/New_York",
                 description: "Round within the repeated 1am hour, keeping each instant's offset",
                 result: Some(Value::test_list(vec![
-                    date("2025-11-02T01:30:00-04:00[America/New_York]"),
-                    date("2025-11-02T01:30:00-05:00[America/New_York]"),
+                    Value::test_string("2025-11-02T01:30:00-04:00[America/New_York]"),
+                    Value::test_string("2025-11-02T01:30:00-05:00[America/New_York]"),
                 ])),
             },
             Example {
-                example: "['2025-02-15T12:00:00Z' '2025-07-03T00:00:00Z'] | dt round -s month -m floor",
+                example: "['2025-02-15T12:00:00Z' '2025-07-03T00:00:00Z'] | dt round -s month -m floor | dt format -f rfc3339",
                 description: "Round piped datetimes down to the start of the month (an extension of bttf)",
                 result: Some(Value::test_list(vec![
-                    date("2025-02-01T00:00:00Z[Etc/Unknown]"),
-                    date("2025-07-01T00:00:00Z[Etc/Unknown]"),
+                    Value::test_string("2025-02-01T00:00:00+00:00"),
+                    Value::test_string("2025-07-01T00:00:00+00:00"),
                 ])),
             },
             Example {
-                example: "[[id at]; [1 '2025-03-05T12:44:00Z'] [2 '2025-03-05T13:16:00Z']] | dt round -s hour --columns [at]",
+                example: "[[id at]; [1 '2025-03-05T12:44:00Z'] [2 '2025-03-05T13:16:00Z']] | dt round -s hour --columns [at] | dt format -f rfc3339 --columns [at]",
                 description: "Round a table column to the nearest hour",
                 result: Some(Value::test_list(vec![
                     Value::test_record(
-                        nu_protocol::record! { "id" => Value::test_int(1), "at" => crate::datetime::example("2025-03-05T13:00:00Z") },
+                        nu_protocol::record! { "id" => Value::test_int(1), "at" => Value::test_string("2025-03-05T13:00:00+00:00") },
                     ),
                     Value::test_record(
-                        nu_protocol::record! { "id" => Value::test_int(2), "at" => crate::datetime::example("2025-03-05T13:00:00Z") },
+                        nu_protocol::record! { "id" => Value::test_int(2), "at" => Value::test_string("2025-03-05T13:00:00+00:00") },
                     ),
                 ])),
             },

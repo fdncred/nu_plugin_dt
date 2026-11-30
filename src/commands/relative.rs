@@ -105,11 +105,11 @@ impl PluginCommand for DtRelative {
                 result: Some(date("2025-03-19T17:00:00-04:00[America/New_York]")),
             },
             Example {
-                example: "['2025-03-15T10:23:00-04:00[America/New_York]' '2025-12-31T23:00:00-05:00[America/New_York]'] | dt relative tomorrow",
+                example: "['2025-03-15T10:23:00-04:00[America/New_York]' '2025-12-31T23:00:00-05:00[America/New_York]'] | dt relative tomorrow | dt format -z America/New_York",
                 description: "Get the start of the next day for each piped datetime",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-16T00:00:00-04:00[America/New_York]"),
-                    date("2026-01-01T00:00:00-05:00[America/New_York]"),
+                    Value::test_string("2025-03-16T00:00:00-04:00[America/New_York]"),
+                    Value::test_string("2026-01-01T00:00:00-05:00[America/New_York]"),
                 ])),
             },
             Example {

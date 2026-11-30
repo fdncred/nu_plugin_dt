@@ -100,9 +100,9 @@ impl PluginCommand for DtParse {
                 result: Some(date("2025-03-15T09:23:00-04:00[America/New_York]")),
             },
             Example {
-                example: "['2025-03-15T10:23:00-04:00[America/New_York]' 'garbage'] | dt parse --ignore-invalid",
+                example: "['2025-03-15T10:23:00-04:00[America/New_York]' 'garbage'] | dt parse --ignore-invalid | dt format -z America/New_York",
                 description: "Drop strings that are not RFC 9557 timestamps",
-                result: Some(Value::test_list(vec![date(
+                result: Some(Value::test_list(vec![Value::test_string(
                     "2025-03-15T10:23:00-04:00[America/New_York]",
                 )])),
             },

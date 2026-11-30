@@ -93,7 +93,7 @@ fn detailed(
     previous_abbreviation: &str,
 ) -> Value {
     Value::test_record(nu_protocol::record! {
-        "datetime" => datetime::example(datetime),
+        "datetime" => Value::test_string(datetime),
         "offset" => Value::test_string(offset),
         "abbreviation" => Value::test_string(abbreviation),
         "dst" => Value::test_bool(dst),
@@ -290,40 +290,40 @@ impl PluginCommand for DtTzSeq {
     }
 
     fn examples(&self) -> Vec<Example<'_>> {
-        let date = datetime::example;
+        let text = |text: &str| Value::string(text, Span::unknown());
         vec![
             Example {
-                example: "dt tz-seq -c 5 Australia/Sydney -r '2025-06-01T00:00:00Z'",
+                example: "dt tz-seq -c 5 Australia/Sydney -r '2025-06-01T00:00:00Z' | dt format -z Australia/Sydney",
                 description: "Show the next 5 time zone transitions in Sydney",
                 result: Some(Value::test_list(vec![
-                    date("2025-10-05T03:00:00+11:00[Australia/Sydney]"),
-                    date("2026-04-05T02:00:00+10:00[Australia/Sydney]"),
-                    date("2026-10-04T03:00:00+11:00[Australia/Sydney]"),
-                    date("2027-04-04T02:00:00+10:00[Australia/Sydney]"),
-                    date("2027-10-03T03:00:00+11:00[Australia/Sydney]"),
+                    text("2025-10-05T03:00:00+11:00[Australia/Sydney]"),
+                    text("2026-04-05T02:00:00+10:00[Australia/Sydney]"),
+                    text("2026-10-04T03:00:00+11:00[Australia/Sydney]"),
+                    text("2027-04-04T02:00:00+10:00[Australia/Sydney]"),
+                    text("2027-10-03T03:00:00+11:00[Australia/Sydney]"),
                 ])),
             },
             Example {
-                example: "dt tz-seq America/New_York --past -c 2 -r '2025-06-01T00:00:00Z'",
+                example: "dt tz-seq America/New_York --past -c 2 -r '2025-06-01T00:00:00Z' | dt format -z America/New_York",
                 description: "Show the two most recent transitions in New York",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-09T03:00:00-04:00[America/New_York]"),
-                    date("2024-11-03T01:00:00-05:00[America/New_York]"),
+                    text("2025-03-09T03:00:00-04:00[America/New_York]"),
+                    text("2024-11-03T01:00:00-05:00[America/New_York]"),
                 ])),
             },
             Example {
-                example: "dt tz-seq America/New_York -i -c 1 -r '2025-03-09T03:00-04'",
+                example: "(dt tz-seq America/New_York -i -c 1 -r '2025-03-09T03:00-04').0",
                 description: "Include a transition at exactly the reference datetime",
-                result: Some(Value::test_list(vec![date(
+                result: Some(datetime::example(
                     "2025-03-09T03:00:00-04:00[America/New_York]",
-                )])),
+                )),
             },
             Example {
-                example: "dt tz-seq Australia/Sydney -c 2 -r '2025-06-01T00:00:00Z' --detailed",
+                example: "dt tz-seq Australia/Sydney -c 2 -r '2025-06-01T00:00:00Z' --detailed | dt format -z Australia/Sydney --columns [datetime]",
                 description: "Show what changes at each transition",
                 result: Some(Value::test_list(vec![
                     detailed(
-                        "2025-10-05T03:00:00+11:00",
+                        "2025-10-05T03:00:00+11:00[Australia/Sydney]",
                         "+11:00",
                         "AEDT",
                         true,
@@ -331,7 +331,7 @@ impl PluginCommand for DtTzSeq {
                         "AEST",
                     ),
                     detailed(
-                        "2026-04-05T02:00:00+10:00",
+                        "2026-04-05T02:00:00+10:00[Australia/Sydney]",
                         "+10:00",
                         "AEST",
                         false,
@@ -433,18 +433,18 @@ impl PluginCommand for DtTzNext {
                 result: Some(date("2026-03-08T03:00:00-04:00[America/New_York]")),
             },
             Example {
-                example: "['2025-01-01T00:00Z' '2025-06-01T00:00Z'] | dt tz-next Europe/Berlin",
+                example: "['2025-01-01T00:00Z' '2025-06-01T00:00Z'] | dt tz-next Europe/Berlin | dt format -z Europe/Berlin",
                 description: "Find the next transition after each piped datetime",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-30T03:00:00+02:00[Europe/Berlin]"),
-                    date("2025-10-26T02:00:00+01:00[Europe/Berlin]"),
+                    Value::test_string("2025-03-30T03:00:00+02:00[Europe/Berlin]"),
+                    Value::test_string("2025-10-26T02:00:00+01:00[Europe/Berlin]"),
                 ])),
             },
             Example {
-                example: "dt tz-next --detailed America/New_York '2025-03-09T03:00-04'",
+                example: "dt tz-next --detailed America/New_York '2025-03-09T03:00-04' | dt format -z America/New_York --columns [datetime]",
                 description: "Show the offset and abbreviation the next transition switches to",
                 result: Some(detailed(
-                    "2025-11-02T01:00:00-05:00",
+                    "2025-11-02T01:00:00-05:00[America/New_York]",
                     "-05:00",
                     "EST",
                     false,
@@ -453,16 +453,16 @@ impl PluginCommand for DtTzNext {
                 )),
             },
             Example {
-                example: "[[event when]; [launch '2025-01-15T12:00Z'] [review '2025-07-01T12:00Z']] | dt tz-next Europe/London --columns [when]",
+                example: "[[event when]; [launch '2025-01-15T12:00Z'] [review '2025-07-01T12:00Z']] | dt tz-next Europe/London --columns [when] | dt format -z Europe/London --columns [when]",
                 description: "Replace a table column with the next transition after each value",
                 result: Some(Value::test_list(vec![
                     Value::test_record(nu_protocol::record! {
                         "event" => Value::test_string("launch"),
-                        "when" => date("2025-03-30T01:00:00Z"),
+                        "when" => Value::test_string("2025-03-30T02:00:00+01:00[Europe/London]"),
                     }),
                     Value::test_record(nu_protocol::record! {
                         "event" => Value::test_string("review"),
-                        "when" => date("2025-10-26T01:00:00Z"),
+                        "when" => Value::test_string("2025-10-26T01:00:00+00:00[Europe/London]"),
                     }),
                 ])),
             },
@@ -532,25 +532,25 @@ impl PluginCommand for DtTzPrev {
                 result: Some(date("2025-03-09T03:00:00-04:00[America/New_York]")),
             },
             Example {
-                example: "{tags: [{value: '2025-06-01T00:00Z'} {value: '2025-12-01T00:00Z'}], data: 'x'} | dt tz-prev America/New_York",
+                example: "{tags: [{value: '2025-06-01T00:00Z'} {value: '2025-12-01T00:00Z'}], data: 'x'} | dt tz-prev America/New_York | dt format -z America/New_York",
                 description: "Replace each tagged datetime with the transition before it",
                 result: Some(Value::test_record(nu_protocol::record! {
                     "tags" => Value::test_list(vec![
                         Value::test_record(nu_protocol::record! {
-                            "value" => date("2025-03-09T03:00:00-04:00[America/New_York]"),
+                            "value" => text("2025-03-09T03:00:00-04:00[America/New_York]"),
                         }),
                         Value::test_record(nu_protocol::record! {
-                            "value" => date("2025-11-02T01:00:00-05:00[America/New_York]"),
+                            "value" => text("2025-11-02T01:00:00-05:00[America/New_York]"),
                         }),
                     ]),
                     "data" => text("x"),
                 })),
             },
             Example {
-                example: "dt tz-prev -d Europe/Berlin '2025-06-01T00:00Z'",
+                example: "dt tz-prev -d Europe/Berlin '2025-06-01T00:00Z' | dt format -z Europe/Berlin --columns [datetime]",
                 description: "Show what changed at the previous transition",
                 result: Some(detailed(
-                    "2025-03-30T03:00:00+02:00",
+                    "2025-03-30T03:00:00+02:00[Europe/Berlin]",
                     "+02:00",
                     "CEST",
                     true,

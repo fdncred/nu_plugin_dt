@@ -100,11 +100,11 @@ impl PluginCommand for DtAdd {
                 result: Some(date("2024-02-29T00:00:00-05:00[America/New_York]")),
             },
             Example {
-                example: "dt add '2024-01-31T00:00:00-05:00[America/New_York]' 1w '1 year 2 days'",
+                example: "dt add '2024-01-31T00:00:00-05:00[America/New_York]' 1w '1 year 2 days' | dt format -z America/New_York",
                 description: "Give a datetime first to add several durations to it",
                 result: Some(Value::test_list(vec![
-                    date("2024-02-07T00:00:00-05:00[America/New_York]"),
-                    date("2025-02-02T00:00:00-05:00[America/New_York]"),
+                    Value::test_string("2024-02-07T00:00:00-05:00[America/New_York]"),
+                    Value::test_string("2025-02-02T00:00:00-05:00[America/New_York]"),
                 ])),
             },
             Example {
@@ -113,16 +113,18 @@ impl PluginCommand for DtAdd {
                 result: Some(date("2024-03-09T12:00:00-05:00[America/New_York]")),
             },
             Example {
-                example: "dt add '2011-12-31[Pacific/Apia]' '-1ns'",
+                example: "dt add '2011-12-31[Pacific/Apia]' '-1ns' | dt format -z Pacific/Apia",
                 description: "Time zone aware even when a day is skipped: Apia had no 2011-12-30",
-                result: Some(date("2011-12-29T23:59:59.999999999-10:00[Pacific/Apia]")),
+                result: Some(Value::test_string(
+                    "2011-12-29T23:59:59.999999999-10:00[Pacific/Apia]",
+                )),
             },
             Example {
-                example: "['2025-03-15T10:23:00-04:00[America/New_York]' '2025-07-04T09:00:00-04:00[America/New_York]'] | dt add 90min",
+                example: "['2025-03-15T10:23:00-04:00[America/New_York]' '2025-07-04T09:00:00-04:00[America/New_York]'] | dt add 90min | dt format -z America/New_York",
                 description: "Add a Nushell duration to piped datetimes",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-15T11:53:00-04:00[America/New_York]"),
-                    date("2025-07-04T10:30:00-04:00[America/New_York]"),
+                    Value::test_string("2025-03-15T11:53:00-04:00[America/New_York]"),
+                    Value::test_string("2025-07-04T10:30:00-04:00[America/New_York]"),
                 ])),
             },
             Example {
@@ -131,10 +133,10 @@ impl PluginCommand for DtAdd {
                 result: None,
             },
             Example {
-                example: "{name: renewal, due: '2025-01-31T00:00:00Z'} | dt add 1mo --columns [due]",
+                example: "{name: renewal, due: '2025-01-31T00:00:00Z'} | dt add 1mo --columns [due] | dt format -f rfc3339 --columns [due]",
                 description: "Add a duration to a record field",
                 result: Some(Value::test_record(
-                    nu_protocol::record! { "name" => Value::test_string("renewal"), "due" => crate::datetime::example("2025-02-28T00:00:00Z") },
+                    nu_protocol::record! { "name" => Value::test_string("renewal"), "due" => Value::test_string("2025-02-28T00:00:00+00:00") },
                 )),
             },
         ]

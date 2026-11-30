@@ -387,83 +387,90 @@ impl PluginCommand for DtSeq {
 
     fn examples(&self) -> Vec<Example<'_>> {
         let list = |texts: &[&str]| {
-            Value::test_list(texts.iter().map(|text| datetime::example(text)).collect())
+            Value::test_list(texts.iter().map(|text| Value::test_string(*text)).collect())
         };
         vec![
             Example {
                 example: "dt seq monthly '2025-04-15T12:00' --week-day fri --day 13 \
-                          --count 5",
+                          --count 5 | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Find the next five Friday the 13ths",
                 result: Some(list(&[
-                    "2025-06-13T12:00:00-04:00[America/New_York]",
-                    "2026-02-13T12:00:00-05:00[America/New_York]",
-                    "2026-03-13T12:00:00-04:00[America/New_York]",
-                    "2026-11-13T12:00:00-05:00[America/New_York]",
-                    "2027-08-13T12:00:00-04:00[America/New_York]",
+                    "Fri 2025-06-13 12:00:00 -04:00 America/New_York",
+                    "Fri 2026-02-13 12:00:00 -05:00 America/New_York",
+                    "Fri 2026-03-13 12:00:00 -04:00 America/New_York",
+                    "Fri 2026-11-13 12:00:00 -05:00 America/New_York",
+                    "Fri 2027-08-13 12:00:00 -04:00 America/New_York",
                 ])),
             },
             Example {
                 example: "dt seq daily '2025-04-18' -w mon,wed,fri -H 8 -M 30 \
-                          --until '2025-05-01'",
+                          --until '2025-05-01' | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Schedule something every Monday, Wednesday and Friday at 8:30 \
                               until May",
                 result: Some(list(&[
-                    "2025-04-18T08:30:00-04:00[America/New_York]",
-                    "2025-04-21T08:30:00-04:00[America/New_York]",
-                    "2025-04-23T08:30:00-04:00[America/New_York]",
-                    "2025-04-25T08:30:00-04:00[America/New_York]",
-                    "2025-04-28T08:30:00-04:00[America/New_York]",
-                    "2025-04-30T08:30:00-04:00[America/New_York]",
+                    "Fri 2025-04-18 08:30:00 -04:00 America/New_York",
+                    "Mon 2025-04-21 08:30:00 -04:00 America/New_York",
+                    "Wed 2025-04-23 08:30:00 -04:00 America/New_York",
+                    "Fri 2025-04-25 08:30:00 -04:00 America/New_York",
+                    "Mon 2025-04-28 08:30:00 -04:00 America/New_York",
+                    "Wed 2025-04-30 08:30:00 -04:00 America/New_York",
                 ])),
             },
             Example {
                 example: "dt seq monthly '2025-04-15T12:00' -w mon..fri \
-                          --set-position -1 -c 3",
+                          --set-position -1 -c 3 | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Find the last workday of each month",
                 result: Some(list(&[
-                    "2025-04-30T12:00:00-04:00[America/New_York]",
-                    "2025-05-30T12:00:00-04:00[America/New_York]",
-                    "2025-06-30T12:00:00-04:00[America/New_York]",
+                    "Wed 2025-04-30 12:00:00 -04:00 America/New_York",
+                    "Fri 2025-05-30 12:00:00 -04:00 America/New_York",
+                    "Mon 2025-06-30 12:00:00 -04:00 America/New_York",
                 ])),
             },
             Example {
-                example: "dt seq monthly '2025-04-15T12:00' --interval 2 -w -1-sat -c 4",
+                example: "dt seq monthly '2025-04-15T12:00' --interval 2 -w -1-sat -c 4 | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Find the last Saturday of every other month",
                 result: Some(list(&[
-                    "2025-04-26T12:00:00-04:00[America/New_York]",
-                    "2025-06-28T12:00:00-04:00[America/New_York]",
-                    "2025-08-30T12:00:00-04:00[America/New_York]",
-                    "2025-10-25T12:00:00-04:00[America/New_York]",
+                    "Sat 2025-04-26 12:00:00 -04:00 America/New_York",
+                    "Sat 2025-06-28 12:00:00 -04:00 America/New_York",
+                    "Sat 2025-08-30 12:00:00 -04:00 America/New_York",
+                    "Sat 2025-10-25 12:00:00 -04:00 America/New_York",
                 ])),
             },
             Example {
-                example: "dt seq yearly '2025-01-01' -m jan..mar -d 1,-1 -c 4",
+                example: "dt seq yearly '2025-01-01' -m jan..mar -d 1,-1 -c 4 | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Find the first and last day of each month in the first quarter",
                 result: Some(list(&[
-                    "2025-01-01T00:00:00-05:00[America/New_York]",
-                    "2025-01-31T00:00:00-05:00[America/New_York]",
-                    "2025-02-01T00:00:00-05:00[America/New_York]",
-                    "2025-02-28T00:00:00-05:00[America/New_York]",
+                    "Wed 2025-01-01 00:00:00 -05:00 America/New_York",
+                    "Fri 2025-01-31 00:00:00 -05:00 America/New_York",
+                    "Sat 2025-02-01 00:00:00 -05:00 America/New_York",
+                    "Fri 2025-02-28 00:00:00 -05:00 America/New_York",
                 ])),
             },
             Example {
-                example: "dt seq yearly '2024-02-29' -c 3",
+                example: "dt seq yearly '2024-02-29' -c 3 | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Repeat a leap day, skipping years without one",
                 result: Some(list(&[
-                    "2024-02-29T00:00:00-05:00[America/New_York]",
-                    "2028-02-29T00:00:00-05:00[America/New_York]",
-                    "2032-02-29T00:00:00-05:00[America/New_York]",
+                    "Thu 2024-02-29 00:00:00 -05:00 America/New_York",
+                    "Tue 2028-02-29 00:00:00 -05:00 America/New_York",
+                    "Sun 2032-02-29 00:00:00 -05:00 America/New_York",
                 ])),
             },
             Example {
-                example: "dt seq hourly '2025-03-09T00:00' -c 4",
+                example: "dt seq hourly '2025-03-09T00:00' -c 4 | dt format -z system -f '%a %F %T %:z %Q'",
                 description: "Skip the hour that daylight saving time removes",
                 result: Some(list(&[
-                    "2025-03-09T00:00:00-05:00[America/New_York]",
-                    "2025-03-09T01:00:00-05:00[America/New_York]",
-                    "2025-03-09T03:00:00-04:00[America/New_York]",
-                    "2025-03-09T04:00:00-04:00[America/New_York]",
+                    "Sun 2025-03-09 00:00:00 -05:00 America/New_York",
+                    "Sun 2025-03-09 01:00:00 -05:00 America/New_York",
+                    "Sun 2025-03-09 03:00:00 -04:00 America/New_York",
+                    "Sun 2025-03-09 04:00:00 -04:00 America/New_York",
                 ])),
+            },
+            Example {
+                example: "(dt seq yearly '2025-01-01' -m nov -w 4-thu -c 1).0",
+                description: "Find the next US Thanksgiving, the fourth Thursday of November",
+                result: Some(datetime::example(
+                    "2025-11-27T00:00:00-05:00[America/New_York]",
+                )),
             },
             Example {
                 example: "dt seq daily | first 3",
