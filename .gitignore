@@ -6,3 +6,6 @@ target/
 
 ## Editor
 .vscode
+
+## Local Cargo overrides, such as a patch to ../nushell. docs/installing.md explains.
+.cargo/config.toml

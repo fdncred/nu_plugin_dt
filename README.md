@@ -25,28 +25,33 @@ What it covers:
 
 ## Installing
 
-dt builds against Nushell's main branch, whose `date` values are backed by Jiff. The Nushell
-releases on crates.io still use chrono, so you need a Nushell checkout next to this repository
-and a `nu` built from it.
+dt builds against a commit on Nushell's main branch, whose `date` values are backed by Jiff.
+Nushell 0.117.0 and the other releases still use chrono, so dt needs a `nu` built from main while
+main is at version 0.117.x. The commit is the `rev` under `[patch.crates-io]` in `Cargo.toml`.
+
+Each [release](https://github.com/fdncred/nu_plugin_dt/releases) has binaries for macOS, Linux
+and Windows, on x86_64 and ARM64. [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+downloads the one for your system into `~/.cargo/bin`:
 
 ```nushell
-> git clone https://github.com/nushell/nushell
-> git clone https://github.com/fdncred/nu_plugin_dt
-> cd nushell
-> cargo install --path .
-> cd ../nu_plugin_dt
-> cargo install --path .
-```
-
-Then register the plugin with the `nu` you just built:
-
-```nushell
-> plugin add ~/.cargo/bin/nu_plugin_dt
+> cargo binstall --git https://github.com/fdncred/nu_plugin_dt nu_plugin_dt
+> plugin add ~/.cargo/bin/nu_plugin_dt    # nu_plugin_dt.exe on Windows
 > plugin use dt
 ```
 
-[docs/installing.md](docs/installing.md) covers the requirements, the `locale` feature and
-running the tests.
+dt isn't on crates.io yet, so `--git` is needed. On any other system, binstall builds from
+source, as `cargo install --git https://github.com/fdncred/nu_plugin_dt` does.
+
+To build from a checkout instead:
+
+```nushell
+> git clone https://github.com/fdncred/nu_plugin_dt
+> cd nu_plugin_dt
+> cargo install --path .
+```
+
+[docs/installing.md](docs/installing.md) covers the requirements, building against a local
+Nushell checkout, the `locale` feature and running the tests.
 
 ## Usage
 
