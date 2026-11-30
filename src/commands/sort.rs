@@ -60,24 +60,28 @@ impl PluginCommand for DtSort {
 
     fn examples(&self) -> Vec<Example<'_>> {
         let text = |text: &str| Value::string(text, Span::unknown());
-        let date = datetime::example;
         vec![
             Example {
-                example: "dt sort '2025-03-15T10:23:00-04:00' '2025-01-01T00:00:00Z' '2025-03-15T13:00:00Z'",
+                example: "dt sort '2025-03-15T10:23:00-04:00' '2025-01-01T00:00:00Z' '2025-03-15T13:00:00Z' | dt format -f rfc3339",
                 description: "Sort datetimes by instant, whatever their offsets",
                 result: Some(Value::test_list(vec![
-                    date("2025-01-01T00:00:00Z[Etc/Unknown]"),
-                    date("2025-03-15T13:00:00Z[Etc/Unknown]"),
-                    date("2025-03-15T10:23:00-04:00[-04:00]"),
+                    text("2025-01-01T00:00:00+00:00"),
+                    text("2025-03-15T13:00:00+00:00"),
+                    text("2025-03-15T10:23:00-04:00"),
                 ])),
             },
             Example {
-                example: "['2025-01-01T00:00:00Z' '2025-06-01T00:00:00Z'] | dt sort --reverse",
+                example: "['2025-01-01T00:00:00Z' '2025-06-01T00:00:00Z'] | dt sort --reverse | dt format -f rfc3339",
                 description: "Sort piped datetimes from newest to oldest",
                 result: Some(Value::test_list(vec![
-                    date("2025-06-01T00:00:00Z[Etc/Unknown]"),
-                    date("2025-01-01T00:00:00Z[Etc/Unknown]"),
+                    text("2025-06-01T00:00:00+00:00"),
+                    text("2025-01-01T00:00:00+00:00"),
                 ])),
+            },
+            Example {
+                example: "(dt sort '2025-07-04T09:00:00-04:00' '2025-03-15T10:23:00-04:00' '2025-12-25T00:00:00Z').0",
+                description: "Find the earliest of several datetimes",
+                result: Some(datetime::example("2025-03-15T10:23:00-04:00")),
             },
             Example {
                 example: "([{tags: [{value: '2025-03-02T00:00:00Z'}], data: 'b.txt'} {tags: [{value: '2025-03-01T00:00:00Z'}], data: 'a.txt'}] | dt sort).data",

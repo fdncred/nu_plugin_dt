@@ -255,15 +255,12 @@ impl PluginCommand for DtStartOf {
                 )),
             },
             Example {
-                example: "['2025-04-02T10:15-04[America/New_York]' '2025-07-19T08:00-04[America/New_York]'] | dt start-of month",
+                example: "['2025-04-02T10:15-04[America/New_York]' '2025-07-19T08:00-04[America/New_York]'] | dt start-of month | dt format -z America/New_York",
                 description: "Find the start of the month for each piped datetime",
-                result: Some(Value::list(
-                    vec![
-                        datetime::example("2025-04-01T00:00:00-04:00[America/New_York]"),
-                        datetime::example("2025-07-01T00:00:00-04:00[America/New_York]"),
-                    ],
-                    Span::unknown(),
-                )),
+                result: Some(Value::test_list(vec![
+                    Value::test_string("2025-04-01T00:00:00-04:00[America/New_York]"),
+                    Value::test_string("2025-07-01T00:00:00-04:00[America/New_York]"),
+                ])),
             },
         ]
     }
@@ -322,9 +319,9 @@ impl PluginCommand for DtEndOf {
                 )),
             },
             Example {
-                example: "dt end-of hour '2025-04-02T10:15:30-04[America/New_York]'",
-                description: "Find the end of an hour",
-                result: Some(datetime::example(
+                example: "dt end-of hour '2025-04-02T10:15:30-04[America/New_York]' | dt format -z America/New_York",
+                description: "Find the end of an hour, to the last nanosecond",
+                result: Some(Value::test_string(
                     "2025-04-02T10:59:59.999999999-04:00[America/New_York]",
                 )),
             },
@@ -379,11 +376,9 @@ impl PluginCommand for DtSnap {
                 result: Some(datetime::example("2024-01-15T00:00:00Z[Etc/Unknown]")),
             },
             Example {
-                example: "dt snap day '2024-01-15T12:30:00Z' --end",
+                example: "dt snap day '2024-01-15T12:30:00Z' --end | dt format -f rfc3339",
                 description: "Find end of day",
-                result: Some(datetime::example(
-                    "2024-01-15T23:59:59.999999999Z[Etc/Unknown]",
-                )),
+                result: Some(Value::test_string("2024-01-15T23:59:59.999999999+00:00")),
             },
             Example {
                 example: "dt snap year '2024-07-04T09:00-04[America/New_York]'",

@@ -94,25 +94,25 @@ impl PluginCommand for DtIn {
                 result: Some(date("2025-03-29T06:33:00-10:00[Pacific/Honolulu]")),
             },
             Example {
-                example: "dt in '2025-03-29T12:33:00-04:00[America/New_York]' Pacific/Honolulu Israel Asia/Kolkata",
-                description: "Give a datetime first to see it in several time zones",
+                example: "dt in '2025-03-29T12:33:00-04:00[America/New_York]' Pacific/Honolulu Israel Asia/Kolkata -f rfc9557",
+                description: "Give a datetime first to see it in several time zones, as text naming each zone",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-29T06:33:00-10:00[Pacific/Honolulu]"),
-                    date("2025-03-29T19:33:00+03:00[Israel]"),
-                    date("2025-03-29T22:03:00+05:30[Asia/Kolkata]"),
+                    text("2025-03-29T06:33:00-10:00[Pacific/Honolulu]"),
+                    text("2025-03-29T19:33:00+03:00[Israel]"),
+                    text("2025-03-29T22:03:00+05:30[Asia/Kolkata]"),
                 ])),
             },
             Example {
-                example: "['2025-03-29T16:33:00Z' '2025-12-01T00:00:00Z'] | dt in America/New_York",
+                example: "['2025-03-29T16:33:00Z' '2025-12-01T00:00:00Z'] | dt in America/New_York -f rfc9557",
                 description: "Convert piped datetimes, following daylight saving time",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-29T12:33:00-04:00[America/New_York]"),
-                    date("2025-11-30T19:00:00-05:00[America/New_York]"),
+                    text("2025-03-29T12:33:00-04:00[America/New_York]"),
+                    text("2025-11-30T19:00:00-05:00[America/New_York]"),
                 ])),
             },
             Example {
                 example: "dt in '-05:00' '2025-03-29T12:33:00-04:00[America/New_York]'",
-                description: "Convert to a fixed offset (quote it, or Nushell reads a leading  as a flag)",
+                description: "Convert to a fixed offset (quote it, or Nushell reads a leading - as a flag)",
                 result: Some(date("2025-03-29T11:33:00-05:00[-05:00]")),
             },
             Example {
@@ -124,11 +124,11 @@ impl PluginCommand for DtIn {
                 ])),
             },
             Example {
-                example: "{tags: [{value: '2025-03-29T16:33:00Z'}], data: 'deploy finished'} | dt in Asia/Kolkata",
+                example: "{tags: [{value: '2025-03-29T16:33:00Z'}], data: 'deploy finished'} | dt in Asia/Kolkata -f rfc9557",
                 description: "Convert the datetimes tagged in data, keeping the data",
                 result: Some(Value::test_record(nu_protocol::record! {
                     "tags" => Value::test_list(vec![Value::test_record(nu_protocol::record! {
-                        "value" => date("2025-03-29T22:03:00+05:30[Asia/Kolkata]"),
+                        "value" => text("2025-03-29T22:03:00+05:30[Asia/Kolkata]"),
                     })]),
                     "data" => text("deploy finished"),
                 })),
@@ -139,14 +139,14 @@ impl PluginCommand for DtIn {
                 result: None,
             },
             Example {
-                example: "[[task due]; [ship '2025-03-15T14:23:00Z'] [demo '2025-07-01T09:00:00Z']] | dt in Asia/Tokyo --columns [due]",
+                example: "[[task due]; [ship '2025-03-15T14:23:00Z'] [demo '2025-07-01T09:00:00Z']] | dt in Asia/Tokyo --columns [due] -f rfc9557",
                 description: "Convert a table column to another time zone in place",
                 result: Some(Value::test_list(vec![
                     Value::test_record(
-                        nu_protocol::record! { "task" => Value::test_string("ship"), "due" => crate::datetime::example("2025-03-15T23:23:00+09:00") },
+                        nu_protocol::record! { "task" => text("ship"), "due" => text("2025-03-15T23:23:00+09:00[Asia/Tokyo]") },
                     ),
                     Value::test_record(
-                        nu_protocol::record! { "task" => Value::test_string("demo"), "due" => crate::datetime::example("2025-07-01T18:00:00+09:00") },
+                        nu_protocol::record! { "task" => text("demo"), "due" => text("2025-07-01T18:00:00+09:00[Asia/Tokyo]") },
                     ),
                 ])),
             },

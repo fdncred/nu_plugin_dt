@@ -127,35 +127,39 @@ impl PluginCommand for DtCompare {
 
     fn examples(&self) -> Vec<Example<'_>> {
         let text = |text: &str| Value::string(text, Span::unknown());
-        let date = datetime::example;
         let tagged = |values: &[&str], data: &str| {
             Value::test_record(nu_protocol::record! {
                 "tags" => Value::test_list(values.iter().map(|value| {
-                    Value::test_record(nu_protocol::record! { "value" => date(value) })
+                    Value::test_record(nu_protocol::record! { "value" => text(value) })
                 }).collect()),
                 "data" => text(data),
             })
         };
         vec![
             Example {
-                example: "dt compare gt '2025-03-01' '2025-02-28' '2025-03-02'",
+                example: "dt compare gt '2025-03-01' '2025-02-28' '2025-03-02' | dt format -z system",
                 description: "Print only the datetimes more recent than 2025-03-01 (in the system time zone)",
-                result: Some(Value::test_list(vec![date(
+                result: Some(Value::test_list(vec![text(
                     "2025-03-02T00:00:00-05:00[America/New_York]",
                 )])),
             },
             Example {
-                example: "['2025-03-01T05:00:00Z' '2025-03-01T00:00:00-05:00' '2025-02-28T00:00:00Z'] | dt compare eq '2025-03-01T00:00:00-05:00[America/New_York]'",
+                example: "'2025-03-02T09:00:00Z' | dt compare gt '2025-03-01T00:00:00Z'",
+                description: "Get a single datetime back when it satisfies the inequality",
+                result: Some(datetime::example("2025-03-02T09:00:00Z")),
+            },
+            Example {
+                example: "['2025-03-01T05:00:00Z' '2025-03-01T00:00:00-05:00' '2025-02-28T00:00:00Z'] | dt compare eq '2025-03-01T00:00:00-05:00[America/New_York]' | dt format -f rfc3339",
                 description: "Keep piped datetimes at the same instant as the reference, in any time zone",
                 result: Some(Value::test_list(vec![
-                    date("2025-03-01T05:00:00Z[Etc/Unknown]"),
-                    date("2025-03-01T00:00:00-05:00[-05:00]"),
+                    text("2025-03-01T05:00:00+00:00"),
+                    text("2025-03-01T00:00:00-05:00"),
                 ])),
             },
             Example {
-                example: "{tags: [{value: '2025-03-10T09:00:00Z'} {value: '2025-03-12T09:00:00Z'}], data: 'log line'} | dt compare lt '2025-03-11T00:00:00Z'",
+                example: "{tags: [{value: '2025-03-10T09:00:00Z'} {value: '2025-03-12T09:00:00Z'}], data: 'log line'} | dt compare lt '2025-03-11T00:00:00Z' | dt format -f rfc3339",
                 description: "Keep only the tags of tagged data that are older than the reference",
-                result: Some(tagged(&["2025-03-10T09:00:00Z[Etc/Unknown]"], "log line")),
+                result: Some(tagged(&["2025-03-10T09:00:00+00:00"], "log line")),
             },
             Example {
                 example: "{tags: [{value: '2025-03-10T09:00:00Z'} {value: '2025-03-12T09:00:00Z'}], data: 'log line'} | dt compare lt '2025-03-11T00:00:00Z' --all",
