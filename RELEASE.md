@@ -3,7 +3,7 @@
 Pushing a version tag such as `v0.4.0` starts the release.
 `.github/workflows/release.yml` builds `nu_plugin_dt` for six targets with
 [dist](https://github.com/axodotdev/cargo-dist) and publishes the GitHub
-release. dt doesn't go to crates.io yet. The crates.io section says why.
+release. crates.io comes last, by hand.
 
 Run these from the repository's root. Set the version once, and the
 commands below use it:
@@ -15,24 +15,16 @@ let v = "0.4.0"
 ## 1. Set the version
 
 - Change `version` in `Cargo.toml` to the new version.
-- To build against a newer Nushell, change the `rev` in all five
-  `[patch.crates-io]` entries in `Cargo.toml` to the new commit. They must
-  all match. This prints the commit at the tip of Nushell's main branch:
-
-  ```nu
-  git ls-remote https://github.com/nushell/nushell refs/heads/main
-  ```
-
-  If main has moved to a new minor version, change the Nushell
-  requirements in `Cargo.toml` and the version in the Installing sections
-  of `README.md` and `docs/installing.md` to match. Then run
-  `cargo test`.
+- If `nu-plugin` changed, change the Nushell version in the Installing
+  sections of `README.md` and `docs/installing.md` too.
+- Add the version to `CHANGELOG.md`. dist copies its section into the
+  GitHub release.
 - Build, so `Cargo.lock` picks up the new version, then commit both files
   and push `main`:
 
 ```nu
 cargo build
-git add Cargo.toml Cargo.lock
+git add Cargo.toml Cargo.lock CHANGELOG.md
 git commit -m $"Release ($v)"
 git push origin main
 ```
@@ -92,7 +84,7 @@ cargo binstall --git https://github.com/fdncred/nu_plugin_dt nu_plugin_dt --inst
 ```
 
 Then run it with a registry of its own, so your registered plugins stay
-as they are. Use a `nu` built from the commit in `[patch.crates-io]`:
+as they are:
 
 ```nu
 nu --plugin-config /tmp/dt-release/registry.msgpackz --plugins '[/tmp/dt-release/nu_plugin_dt]'
@@ -113,20 +105,17 @@ git tag -d $"v($v)"
 git push origin --delete $"v($v)"
 ```
 
-## crates.io
+## 6. Publish to crates.io
 
-Not yet. A published crate loses its `[patch.crates-io]` section, so it
-would build against the chrono-based Nushell crates on crates.io and fail.
-Once a Nushell release ships Jiff-based dates, drop the patch, depend on
-that release, and publish after step 5, so every version on crates.io has
-its binaries:
+Last, so every version on crates.io has its binaries. A published version
+can't be changed, only yanked.
 
 ```nu
 cargo publish
 ```
 
-Then `cargo binstall nu_plugin_dt` works without `--git`, and the README's
-Installing section can say so.
+After the first one, `cargo binstall nu_plugin_dt` works without `--git`,
+and the Installing sections can say so.
 
 ## How the pieces fit
 
@@ -141,10 +130,9 @@ Installing section can say so.
   tag is pushed.
 - `[profile.dist]` in `Cargo.toml` is the profile release builds use: the
   release profile with thin LTO and symbols stripped.
-- Every job resolves the Nushell crates from the git commit in
-  `[patch.crates-io]`, so CI needs no Nushell checkout. A
-  `.cargo/config.toml` that points them at `../nushell` is git-ignored and
-  never reaches CI. `docs/installing.md` shows how to write one.
+- CI builds against the released Nushell crates. A `.cargo/config.toml`
+  that points them at `../nushell` is git-ignored and never reaches CI.
+  `docs/installing.md` shows how to write one.
 - `cargo binstall --git` reads `[package.metadata.binstall]` from
   `Cargo.toml` on `main` and downloads the archive for the user's platform
   from the GitHub release whose tag matches the version there. The archive

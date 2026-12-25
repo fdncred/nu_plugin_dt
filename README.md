@@ -25,9 +25,8 @@ What it covers:
 
 ## Installing
 
-dt builds against a commit on Nushell's main branch, whose `date` values are backed by Jiff.
-Nushell 0.117.0 and the other releases still use chrono, so dt needs a `nu` built from main while
-main is at version 0.117.x. The commit is the `rev` under `[patch.crates-io]` in `Cargo.toml`.
+dt is built against `nu-plugin` 0.118.0, so it loads in Nushell 0.118.x. That is the first release
+whose `date` values are backed by Jiff, as dt's are.
 
 Each [release](https://github.com/fdncred/nu_plugin_dt/releases) has binaries for macOS, Linux
 and Windows, on x86_64 and ARM64. [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
@@ -39,8 +38,9 @@ downloads the one for your system into `~/.cargo/bin`:
 > plugin use dt
 ```
 
-dt isn't on crates.io yet, so `--git` is needed. On any other system, binstall builds from
-source, as `cargo install --git https://github.com/fdncred/nu_plugin_dt` does.
+`--git` reads the release from the repository, so it works without a crates.io version. On any other
+system, binstall builds from source, as
+`cargo install --git https://github.com/fdncred/nu_plugin_dt` does.
 
 To build from a checkout instead:
 

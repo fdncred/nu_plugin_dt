@@ -1,24 +1,24 @@
 [package]
 name = "nu_plugin_dt"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["fdncred"]
 description = "Nushell plugin for datetimes, durations and time zones, built on Jiff"
 repository = "https://github.com/fdncred/nu_plugin_dt"
 license = "MIT"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.98.1"
 
 [dependencies]
 # Nushell plugin dependencies
-nu-plugin = "0.117.0"
-nu-protocol = "0.117.0"
+nu-plugin = "0.118.0"
+nu-protocol = "0.118.0"
 
 # Error handling for parsers ported from bttf (context chains like bttf's)
 anyhow = "1.0.105"
 # Byte string helpers for tag data and `untag -f` escape handling (as bttf)
 bstr = { version = "1.14.0", default-features = false, features = ["std"] }
 # Datetime library behind every command
-jiff = { version = "1.0.3", features = [
+jiff = { version = "1.1.1", features = [
     "logging",
     "serde",
     "tzdb-bundle-always",
@@ -27,9 +27,9 @@ jiff = { version = "1.0.3", features = [
 # Memory maps for large files searched by `dt tag-files` (`--mmap`)
 memmap2 = "0.9.12"
 # Nushell's tilde and dot expansion for paths given to the tag commands
-nu-path = "0.117.0"
+nu-path = "0.118.0"
 # Nushell's LC_ALL / LC_TIME / LANG lookup, so `%c` uses the same locale as `format date`
-nu-utils = "0.117.0"
+nu-utils = "0.118.0"
 # Multi-pattern regex search with capture groups behind tag extraction (as bttf)
 regex-automata = { version = "0.4.19", default-features = false, features = [
     "std",
@@ -44,13 +44,13 @@ regex-automata = { version = "0.4.19", default-features = false, features = [
 # Parses `-e/--regex` patterns and the built-in extraction patterns
 regex-syntax = "0.8.12"
 # Reads bttf's JSON lines tagged data in `dt untag`
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 # ICU4X locale formatting for `%c`, `%x`, `%X` and `%r` (the `locale` feature)
-icu_calendar = { version = "2.3.0", optional = true }
-icu_datetime = { version = "2.3.0", optional = true }
-icu_locale = { version = "2.4.0", optional = true }
+icu_calendar = { version = "2.4.0", optional = true }
+icu_datetime = { version = "2.4.0", optional = true }
+icu_locale = { version = "2.4.1", optional = true }
 icu_time = { version = "2.4.0", optional = true }
-jiff-icu = { version = "1.0.0", optional = true }
+jiff-icu = { version = "1.0.1", optional = true }
 writeable = { version = "0.6.4", optional = true }
 
 [features]
@@ -67,20 +67,8 @@ locale = [
 
 [dev-dependencies]
 # Snapshot assertions for the recurrence rule engine tests
-insta = "1.42.2"
-nu-plugin-test-support = "0.117.0"
-
-# Build against a commit on Nushell's main branch, whose `date` values are backed
-# by jiff. The crates.io releases still use chrono, so this stays until a Nushell
-# release ships jiff-based dates. Every entry needs the same URL and rev, or
-# cargo treats them as separate sources. Nushell's other crates come along from
-# the same commit. Release binaries load in a `nu` built from this commit.
-[patch.crates-io]
-nu-path = { git = "https://github.com/nushell/nushell", rev = "5e19fc357da07eb56dfe4d9ee6b361d62b24d19d" }
-nu-plugin = { git = "https://github.com/nushell/nushell", rev = "5e19fc357da07eb56dfe4d9ee6b361d62b24d19d" }
-nu-plugin-test-support = { git = "https://github.com/nushell/nushell", rev = "5e19fc357da07eb56dfe4d9ee6b361d62b24d19d" }
-nu-protocol = { git = "https://github.com/nushell/nushell", rev = "5e19fc357da07eb56dfe4d9ee6b361d62b24d19d" }
-nu-utils = { git = "https://github.com/nushell/nushell", rev = "5e19fc357da07eb56dfe4d9ee6b361d62b24d19d" }
+insta = "1.49.0"
+nu-plugin-test-support = "0.118.0"
 
 # The profile that 'dist' will build with
 [profile.dist]
